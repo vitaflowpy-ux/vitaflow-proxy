@@ -411,6 +411,9 @@ var T = {
 '🚨 *Atenção*\n⠀\n' +
 '🔒 Aviso oficial da VitaFlow só sai *dentro do grupo, pelos administradores*, no site *vitaflowoficial.com* e no e-mail *contato@vitaflowoficial.com*. Mudança de grupo só é anunciada assim — *nunca* por mensagem no privado nem por link de desconhecido.\n⠀\nQualquer link diferente disso = golpe.',
 
+  cupom:
+'Para conferir se há algum cupom disponível para o seu pedido, fale com a *Athena*, nossa consultora no WhatsApp: https://wa.me/5511926100192',
+
   privado:
 "Olá! Sou a *Stella*, a assistente da VitaFlow que cuida dos avisos dos *Grupos VIP*. 💚 Este número é automático. Para falar com a nossa equipe, escolha a opção que você precisa:\n\n🛒 *Quer comprar?* No nosso site, você encontra todos os produtos da VitaFlow e pode comprar tanto no *varejo* quanto no *atacado*: https://vitaflowoficial.com\n\n💬 *Quer tirar uma dúvida ou comprar pelo WhatsApp?* Fale com a *Athena*, nossa consultora 24h. Ela responde às suas perguntas e ajuda você a fazer o pedido: https://wa.me/5511926100192\n\n📦 *Já fez um pedido?* Se a dúvida é sobre a sua encomenda, o rastreamento ou a entrega, fale com a *Artemis*, nossa assistente de logística: https://wa.me/447537155718",
 
@@ -819,8 +822,11 @@ function rotear(texto, soComando) {
       if (t === g.cmd[j] || t.indexOf(g.cmd[j] + ' ') === 0) return g.chave;
     }
   }
+  if (t === '!cupom') return 'cupom';
   if (soComando) return null;
   if (!ehPergunta(texto)) return null;
+  /* Pergunta direta de disponibilidade; somente o canal oficial confirma ofertas vigentes. */
+  if (/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|pessoal|stella)[\s,!:.-]+)*(?:(?:ta rolando|esta rolando|rolando|rola|tem|teria|teremos|havera|existe|saiu)\s+)?(?:algum\s+)?cupom(?:\s+de\s+desconto)?(?:\s+(?:ativo|valido|hoje|agora|disponivel))*\s*[?!.]*$/.test(t)) return 'cupom';
 
   /* ordem importa: o mais específico primeiro */
   if (RX.confianca.test(t) && (RX.seguroCompra.test(t) || !RX.seguro.test(t))) return 'confianca';
