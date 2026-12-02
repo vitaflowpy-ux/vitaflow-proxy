@@ -1,6 +1,10 @@
 'use strict';
 /* =============================================================================
-   rastreio-consulta.js — CONSULTA DE RASTREIO SEM APPS SCRIPT (VitaFlow)  ·  v9  ·  17/11/2026
+   rastreio-consulta.js — CONSULTA DE RASTREIO SEM APPS SCRIPT (VitaFlow)  ·  v10  ·  02/12/2026
+   v10 (02/12, Thiago: "alguns pedidos não estão aparecendo no site para os clientes, nem no rastreio nem na conta deles"): pedido que
+     ficou +24h sem pagar recebe a marca AVISO_ABANDONO (coluna M). Quando o cliente pagava DEPOIS, a marca ficava e o pedido, já pago
+     (postado, entregue), continuava escondido na busca por CPF/e-mail, na Minha Conta (conta-cliente) e no painel da logística
+     (logistica-painel) — todos usam o _rastNaoPagou daqui. Agora a marca só esconde com status vazio ou CANCELADO. Resto = v9.
    v9 (17/11, achado na Athena 2.0): a busca por NÚMERO aceitava qualquer pedaço com 2 letras ou mais ("S0", "S001") e devolvia TODOS os
      pedidos que tinham aquele pedaço — com nome, produtos e cidade — para quem chamasse a função (ela é pública). Agora o pedaço precisa
      ter pelo menos 8 caracteres sem traço (ex.: "1711-S001" = número do dia + sequência). Número completo, CPF e e-mail = igual à v8.
@@ -148,9 +152,11 @@ function _cpf11(v) { var d = String(v == null ? '' : v).replace(/\D/g, ''); if (
 function _semAcentoUp(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim(); }
 
 function _rastNaoPagou(st, obsAband) {
-  var s = String(st || '').toUpperCase();
+  var s = String(st || '').toUpperCase().trim();
   if (s.indexOf('AGUARDANDO PAGAMENTO') !== -1) return true;
-  if (String(obsAband || '').toUpperCase().indexOf('AVISO_ABANDONO') !== -1) return true;
+  /* v10: a marca AVISO_ABANDONO só esconde o pedido que continua sem pagar (status vazio) ou foi cancelado.
+     Quem pagou DEPOIS do aviso tem status de pedido pago (confirmado, postado, entregue...) e aparece. */
+  if (String(obsAband || '').toUpperCase().indexOf('AVISO_ABANDONO') !== -1) return !s || s.indexOf('CANCELAD') !== -1;
   return false;
 }
 
