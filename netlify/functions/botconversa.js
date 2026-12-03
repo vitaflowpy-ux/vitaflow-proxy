@@ -1299,7 +1299,8 @@ function ehIntencaoCashback(n) {
   return /\bcash ?back\b|\bmeu saldo\b|\bsaldo de cashback\b|\bsaldo do cashback\b/.test(n);
 }
 // v116: o cliente escolhe no resumo — "usar cashback" desconta; "acumular" / "não usar" guarda
-function ehUsarCashback(t) { t = String(t || '').trim(); return /\b(usar|usa|uso|aplicar|aplica|descontar|desconta)( o| meu)? cash ?back\b/.test(t) && !/\b(nao|sem)\b/.test(t); }
+// 02/12/2026 (autocorreção, caso "Usarcashback" 2x em 01/12): escrito junto ("usarcashback") também vale — antes caía em "cupom inválido".
+function ehUsarCashback(t) { t = String(t || '').trim(); return /\b(usar|usa|uso|aplicar|aplica|descontar|desconta)( o| meu)? ?cash ?back\b/.test(t) && !/\b(nao|sem)\b/.test(t); }
 function ehAcumularCashback(t) { t = String(t || '').trim().replace(/[!.]+$/, ''); return /^(acumular|acumula|acumulo|guardar|guarda|juntar|deixar acumulando|deixa acumulando|nao usar|nao quero usar|sem cashback)( o| meu)?( cash ?back)?( pra depois| para depois)?$/.test(t) || /\b(nao|sem) (usar )?(o |meu )?cash ?back\b/.test(t); }
 function linhaCashbackEscolha(saldoCent, usadoReais) {
   if (usadoReais > 0) return `💰 *Seu cashback:* -R$ ${_cbBR(usadoReais)}` + (saldoCent / 100 - usadoReais > 0.004 ? ` _(sobram R$ ${_cbBR(saldoCent / 100 - usadoReais)})_` : '') + `\n_Prefere guardar pra depois? Digite *acumular*._\n`;
