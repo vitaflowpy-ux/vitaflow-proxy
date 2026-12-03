@@ -1,5 +1,13 @@
 // botconversa.js — VitaFlow Athena v4.2 — menu-driven + Promoção Relâmpago + reconhecimento por texto
 
+// v133 (02/12/2026 — Thiago: "faça tudo"; defeitos de FLUXO que a autocorreção marcou "precisa de código" de 30/11 a 02/12, com os casos reais):
+//   1) "usarcashback" junto vale · 2) item recusado ("não quero a oxandrolona") sai do carrinho em qualquer passo do fechamento ·
+//   3) "dúvida" no fechamento abre a pergunta (a IA responde, pedido guardado) · 4) frase que não é estado/frete vai para a IA (não mais
+//   "Estado … não reconhecido") · 5) reclamação com "finalizar" não abre o fechamento · 6) dúvida de diluição/aplicação não vira catálogo ·
+//   7) produto digitado com carrinho abre a lista direto (sem "Quer ver X?") · 8) marca ampla demais pergunta qual produto ·
+//   9) testosterona em gel não cai no menu de éster; "uma unidade" não atrapalha a busca · 10) Neuroceptix "(não acompanha BAC)" nas listas e
+//   legenda AQ/diluída × liofilizada · 11) rastreio: pedido conhecido do telefone consulta direto; previsão só em pedido em andamento ·
+//   12) saudação/menu: frete grátis OU 3% (um ou outro) · 13) "começar nova compra" vai ao menu de compra; opção 3 "outro assunto". Resto = v132.
 // v132 (26/11/2026, noite — Thiago: "vamos organizar a black friday de amanhã" · 15% · só sexta 27/11 · cupom BLACKVF · frete pausado e atacado
 //   fora · VitaBeauty fora, igual ao DUPLO11 · "COMO QUE PODE SER ULTIMO DIA SE SERÁ APENAS 1 DIA?" → "SÓ HOJE", sem "último dia"):
 //   • BLACK_FRIDAY.anunciada = true → sai do quadro a frase "AINDA NÃO ANUNCIOU a Black Friday" e a trava travarBlackInventada da
@@ -2593,7 +2601,7 @@ function buildMenuPrincipal() {
   if (freteGratisAutoAtivo() && !promoFreteAtiva()) {
     menu += `
 
-🚚 *FRETE GRÁTIS* em pedidos a partir de *R$ ${reais(FRETE_GRATIS_AUTO.min)}* — automático, sem cupom. Digite *promo* ou escolha a *opção 8*. 🔥`;
+🚚 *FRETE GRÁTIS* em pedidos a partir de *R$ ${reais(FRETE_GRATIS_AUTO.min)}* — automático, sem cupom _(ou os 3% de desconto: é um ou outro, você escolhe no resumo)_. Digite *promo* ou escolha a *opção 8*. 🔥`;
   }
   const promo = promoAtiva();
   if (promo) {
@@ -2639,7 +2647,7 @@ function buildTriagem() {
   if (promoProf15Ativa()) m += `\n\n✏️ *DIA DO PROFESSOR: 15% OFF em todo o site* com o cupom *PROF15* — ${prof15Termina()}! _(não vale no atacado)_`;   // v104
   if (promoDez10Ativa()) m += `\n\n🔥 *DEZ10: 15% OFF em todo o site* com o cupom *DEZ10* — ${dez10Termina()}! _(não vale no atacado)_`;
   // v89: frete grátis automático também na saudação (é a primeira tela que o cliente vê)
-  if (freteGratisAutoAtivo()) m += `\n\n🚚 *FRETE GRÁTIS* em pedidos a partir de *R$ ${reais(FRETE_GRATIS_AUTO.min)}* — automático, sem cupom. 🎉`;
+  if (freteGratisAutoAtivo()) m += `\n\n🚚 *FRETE GRÁTIS* em pedidos a partir de *R$ ${reais(FRETE_GRATIS_AUTO.min)}* — automático, sem cupom _(ou os 3% de desconto: é um ou outro, você escolhe no resumo)_. 🎉`;
   if (semanaClienteAtiva()) m += `\n\n🖤 *BLACK WEEK: de R$ 50 a R$ 500 OFF* automático conforme o valor do pedido, sem cupom — ${blackWeekTermina()}! _(não vale na linha VitaBeauty nem no atacado)_`;   // v130
   else m += `\n\n🎁 *No varejo comigo você tem 3% de desconto — e no atacado o frete é grátis!* 🏭`;
   m += `\n\n_Digite *1*, *2* ou *3*. E se já sabe o que quer, é só mandar o *nome do produto* que eu já te mostro! 😉_`;
@@ -3344,7 +3352,7 @@ const CI_STOP = ('a o e as os um uma uns umas de da do das dos em no na nos nas 
   'ai aqui la esse essa esses essas este esta isso aquele aquela dele dela ' +
   'so somente apenas tambem mais muito pouco algum alguma alguns algumas outro outra outros outras ' +
   'pode podem posso poderia consegue manda mandar passa passar mostra mostrar me informa informar diz dizer fala falar ' +
-  'sobre mesmo mesma ne nao sim ok certo entao como onde quando porque').split(/\s+/).reduce(function(o,w){ o[w]=1; return o; }, {});
+  'sobre mesmo mesma ne nao sim ok certo entao como onde quando porque unidade unidades unid').split(/\s+/).reduce(function(o,w){ o[w]=1; return o; }, {});
 // palavras de FORMA/APRESENTAÇÃO: sozinhas não identificam produto nenhum
 const CI_FRACAS = ('oral injetavel aquoso oleoso caneta total ampola ampolas frasco frascos bujao bujoes unico unica ' +
   'liofilizada liofilizado diluida diluido comprimidos comprimido capsulas capsula tablets tabletes plus forte mix black pen ' +
@@ -3621,7 +3629,7 @@ async function ciAbrirLista(session, sid, linhas, titulo, respond, antes) {
   const unicas = [...new Set(linhas)];
   await limparHistoricoIA(sid);
   await saveSession(sid, { ...session, state:'LISTA_PRODUTOS', origemLista: origemDaLista(session), produtoLista: parseProdutos(unicas), errosSeguidos:0, pendenteRec:null });
-  return respond(`${antes ? antes + '\n\n' : ''}*${titulo}*\n\n${formatarLista(unicas)}\n\n*Digite o número do produto:*\n_(ou *0* para voltar)_`);
+  return respond(`${antes ? antes + '\n\n' : ''}*${titulo}*\n\n${formatarLista(unicas)}${legendaApresentacao(unicas)}\n\n*Digite o número do produto:*\n_(ou *0* para voltar)_`);
 }
 // Produtos de uma entrada do DICT_PRODUTOS: a busca de sempre (filtro + nomes formais) MAIS os sinônimos/apelidos como palavra
 // inteira do catálogo — é o que faz "Nandrolona (Deca)" achar os produtos "Deca 200mg…".
@@ -4254,32 +4262,30 @@ async function tratarTextoLivre(session, sid, nMsg, menuStr, respond) {
   // palavra genérica por APELIDO com muitas famílias ("testo", "tt"): segue o dicionário ("Você quis dizer Testosterona?")
   const _apelidoGenerico = !!(rec && rec.modo === 'apelido' && _ci.palavras.length <= 1 && rec.entry.tipo !== 'lista' && ciFamilias(_ci.exatos).length > 2);
   // (com carrinho + palavra do dicionário: a pergunta "Quer ver X?" sai do passo 2, que guarda a entrada inteira)
-  if (!_guiado && !_apelidoGenerico && isNaN(_catTxt) && _ci.exatos.length && !(_temCarrinho && _soEntrada)) {
+  if (!_guiado && !_apelidoGenerico && isNaN(_catTxt) && _ci.exatos.length) {   // v133: com carrinho abre direto (antes: "Quer ver X? 1 Sim 2 Não")
     // palavra do dicionário com exclusão própria ("nandrolona" = Deca, sem NPP — igual à opção do menu)
     if (_soEntrada && rec.entry.excluir && rec.entry.excluir.length) {
       const _ok = {}; aplicarExclusao(ciLinhas(_ci.exatos), rec.entry.excluir).forEach(l => { _ok[l] = 1; });
       const _f = _ci.exatos.filter(p => _ok[p.linha]); if (_f.length) _ci.exatos = _f;
     }
     const _titulo = _soEntrada ? String(rec.entry.label).toUpperCase() : ciTitulo(_ci, _ci.exatos);
-    if (_temCarrinho) {
-      const _lb = _soEntrada ? rec.entry.label : _titulo;
-      await saveSession(sid, { ...session, errosSeguidos:0, state:'CONFIRMAR_VER_PRODUTO',
-        pendenteRec: { label:_lb, tipo:'busca_ci', q:_ci.palavras.join(' '), colecao:'', filtro:[], ester:'', marca:'' } });
-      return respond(`Quer ver *${_lb}*? Seu carrinho fica salvo. 🛒\n\n1️⃣ Sim, ver ${_lb}\n2️⃣ Não, continuar de onde parei`);
+    // v133: marca/busca ampla demais (ex.: "Lander" = dezenas de produtos de vários tipos) → pergunta QUAL produto, em vez de despejar a lista
+    const _fams133 = ciFamilias(_ci.exatos);
+    if (_ci.exatos.length > 25 && _fams133.length > 8) {
+      return respond(`Achei *${_ci.exatos.length} produtos* com *${_titulo}*. 😊 Pra eu te mostrar só o que interessa, me diz *qual produto* você procura:\n\n${_fams133.slice(0, 30).map(f => '• ' + f).join('\n')}${_fams133.length > 30 ? '\n• …' : ''}\n\n_Exemplo: *${ciNorm(_fams133[0])} ${_ci.palavras[0]}*_`);
     }
-    return await ciAbrirLista(session, sid, ciLinhas(_ci.exatos), _titulo, respond);
+    return await ciAbrirLista(session, sid, ciLinhas(_ci.exatos), _titulo, respond, _temCarrinho ? MSG_CARRINHO_SALVO : '');
   }
   // 2) Dicionário (sinônimos, apelidos e fluxos guiados).
   if (rec && isNaN(_catTxt)) {
-    // Se o cliente tem carrinho e pede outro produto, pergunta antes (carrinho fica salvo).
-    if (_temCarrinho) {
-      const e = rec.entry;
-      await saveSession(sid, {
-        ...session, errosSeguidos:0, state:'CONFIRMAR_VER_PRODUTO',
-        pendenteRec: { label:e.label, tipo:e.tipo, colecao:e.colecao, filtro:e.filtro||[], canonico:e.canonico||[], apelidos:e.apelidos||[], excluir:e.excluir||[], ester:e.ester||'', marca: detectarMarca(nMsg) || '', q: _ci.palavras.join(' ') }
-      });
-      return respond(`Quer ver *${e.label}*? Seu carrinho fica salvo. 🛒\n\n1️⃣ Sim, ver ${e.label}\n2️⃣ Não, continuar de onde parei`);
+    // v133: testosterona EM GEL não é éster (caso 01/12: "Testosterona em gel 10 por cento" → menu de éster)
+    if (rec.entry.tipo === 'submenu_testo' && /\bgel\b/.test(ciNorm(nMsg))) {
+      const _gel = _ciProds.filter(p => /\bgel\b/.test(ciNorm(p.nome)) && /testo|andro/.test(ciNorm(p.nome)));
+      if (_gel.length) return await ciAbrirLista(session, sid, ciLinhas(_gel), 'TESTOSTERONA EM GEL', respond, _temCarrinho ? MSG_CARRINHO_SALVO : '');
+      await saveSession(sid, { ...session, state:'SUBMENU_TESTO', errosSeguidos:0, pendenteRec:null });
+      return respond('No momento não tenho *testosterona em gel* disponível no catálogo. 😕\n\nEstas são as opções injetáveis:\n\n' + MENU_TESTO);
     }
+    // v133: com carrinho segue igual a sem carrinho (o carrinho continua na sessão; "finalizar" volta ao fechamento)
     // nome formal, OU apelido acompanhado de marca/linha/dosagem ("deca landerlan diamond") → resolve direto
     if (rec.modo === 'canonico' || _ci.palavras.length > 1) {
       return await resolverReconhecido(session, sid, rec.entry, respond, detectarMarca(nMsg), _ci.palavras.join(' '));
@@ -4398,7 +4404,9 @@ function formatarLista(linhas) {
   const SEP = '\n┈┈┈┈┈┈┈┈┈┈\n';
   return ordenarPorPreco(linhas).map((l, i) => {
     const [nome, preco] = l.split('|');
-    return preco ? `${emojis(i)} *${nome.trim()}* — R$ ${preco.trim()}` : `${emojis(i)} *${nome.trim()}*`;
+    const _nn = norm(nome);
+    const _semBac = (/neurocep/.test(_nn) && !/agua|acido|bacteriost|capsul|comprim|oral|spray|gel|creme|kit de aplic/.test(_nn)) ? ' _(não acompanha BAC)_' : '';   // v133
+    return preco ? `${emojis(i)} *${nome.trim()}* — R$ ${preco.trim()}${_semBac}` : `${emojis(i)} *${nome.trim()}*${_semBac}`;
   }).join(SEP);
 }
 // Divide um texto longo em pedaços de no máx maxLen chars, quebrando ENTRE linhas
@@ -4643,7 +4651,7 @@ function statusBloco(p) {
   if (aviso) bloco += `\n\n${avisoWhats(aviso.texto)}`;
   // PREVISÃO DE ENTREGA + "está no prazo" (não mostra se já foi entregue).
   const _nst = norm(statusTexto);
-  if (_nst.indexOf('entregue') < 0 && p && p.data && p.estado) {
+  if (_andamento && _nst.indexOf('entregue') < 0 && p && p.data && p.estado) {   // v133: fiscalização/devolvido/exceção não mostra previsão nem "dentro do prazo" (caso 30/11)
     const prz = calcularPrazo(p.data, p.estado);
     if (prz) {
       bloco += prz.dentroPrazo
@@ -6427,6 +6435,65 @@ async function pedidoJaConfirmado(nsu) {
   } catch (e) { return false; }
 }
 // v109 — "tirar uma dúvida" não é remover produto.
+// ═══ v133 (02/12/2026 — Thiago: "faça tudo"; defeitos de fluxo que a autocorreção marcou "precisa de código" de 30/11 a 02/12) ═══
+const MSG_CARRINHO_SALVO = '🛒 _Seu carrinho continua guardado — pra fechar é só digitar *finalizar*._';
+function _lev133(a, b) {
+  a = String(a || ''); b = String(b || '');
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = []; for (let i = 0; i <= a.length; i++) { d[i] = [i]; } for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a.charAt(i-1) === b.charAt(j-1) ? 0 : 1));
+  return d[a.length][b.length];
+}
+// "Não quero a oxandrolona" / "tira o clembuterol" / "sem a oxandrolona": o cliente RECUSOU um item que está no carrinho. Devolve o índice
+// do item (só quando bate com UM item) ou -1. Caso real 01/12: "Não quero a oxadrolona" no resumo → "Seu pedido está pronto pra fechar".
+function itemRecusadoNoCarrinho(n, carrinho) {
+  const t = ' ' + String(n || '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  if (!carrinho || !carrinho.length) return -1;
+  if (/ (duvida|duvidas|pergunta|saber|como|quanto|qual) /.test(t)) return -1;
+  if (!/ (nao quero|nao vou querer|nao queria|nao e pra por|tira|tirar|tire|retira|retirar|retire|remove|remover|remova|exclui|excluir|sem) /.test(t)) return -1;
+  const ws = t.trim().split(' ').filter(function (w) { return w.length >= 4; });
+  const ach = [];
+  carrinho.forEach(function (it, i) {
+    const prim = norm((it && it.nome) || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4 && !/^\d/.test(w); })[0];
+    if (!prim) return;
+    if (ws.some(function (w) { return w === prim || (prim.length >= 6 && w.length >= 6 && _lev133(w, prim) <= 2); })) ach.push(i);
+  });
+  return ach.length === 1 ? ach[0] : -1;
+}
+// Dúvida de DILUIÇÃO / APLICAÇÃO ("quantas ml vai num frasco de 40mg", "tenho 10 ml de bac e 40mg em pó… preciso de ajuda") — não é pedido de
+// produto. Casos reais 30/11: viraram lista de Retatrutida e "Entendi seu combo: Retatrutida + Água Bacteriostática".
+function ehDuvidaDiluicao(n) {
+  const t = ' ' + String(n || '') + ' ';
+  if (t.trim().split(/\s+/).length < 4) return false;
+  if (/(dilui|diluo|reconstitu|como (aplico|aplicar|preparo|preparar)|ajuda (pra|para) aplic|quant[oa]s? (ml|ui|cliques|clicks) )/.test(t)) return true;
+  if (/(preco|valor|custa|comprar|vende)/.test(t)) return false;
+  return /\b\d+([.,]\d+)? ?(ml|ui)\b/.test(t) && /\b(bac|bacteriostatica|seringa|caneta|em po)\b/.test(t) && /\b(ajuda|como|quanto|quantos|quantas|aplicar|aplico|puxar|puxo|coloco|colocar)\b/.test(t);
+}
+// Último pedido CONFIRMADO deste telefone (gravado na confirmação do pagamento) — "status do meu pedido" consulta direto, sem pedir CPF.
+function _chaveUltPed(sid) { return String(sid || '').replace(/[^0-9A-Za-z_-]/g, '_'); }
+async function guardarUltimoPedido(sid, pedido) {
+  if (!sid || !pedido) return;
+  try { await fetchT(fbUrl(`/vitaflow_ultimo_pedido/${_chaveUltPed(sid)}.json`), { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pedido: String(pedido), em: Date.now() }) }, 3000); } catch (e) {}
+}
+// Responde o rastreio do pedido conhecido deste telefone (o confirmado mais recente; senão o que está aguardando pagamento). null = não há / não achou.
+async function rastreioDoTelefone(sid, respond) {
+  let ped = '';
+  try { const r = await fetchT(fbUrl(`/vitaflow_ultimo_pedido/${_chaveUltPed(sid)}.json`), {}, 2500); const j = await r.json(); if (j && j.pedido) ped = String(j.pedido); } catch (e) {}
+  if (!ped) { try { const pend = await lerPending(sid); if (pend && pend.order_nsu) ped = String(pend.order_nsu); } catch (e) {} }
+  if (!ped || !ehNumeroPedido(ped)) return null;
+  let pedidos = [];
+  try { pedidos = await consultarStatusGAS(ped); } catch (e) { pedidos = []; }
+  if (!pedidos || !pedidos.length) return null;
+  return respond(`Achei o seu último pedido por este número de WhatsApp: 👇\n\n` + pedidos.map(function (x) { return statusBloco(x); }).join('\n\n\n') + RASTREIO_RODAPE);
+}
+// Lista de emagrecedor com versões prontas E em pó: explica a nomenclatura (caso 02/12: Retatrutida ZPHC sem dizer qual já vem diluída).
+function legendaApresentacao(linhas) {
+  const ns = (linhas || []).map(function (l) { return norm(String(l).split('|')[0]); });
+  if (!ns.some(function (x) { return /retatrutida|tirzepatida|semaglutida|cagrilintida/.test(x); })) return '';
+  const pronta = ns.some(function (x) { return /\baq\b|diluid/.test(x); }), po = ns.some(function (x) { return /liofiliz|bujao|bujoes/.test(x); });
+  return (pronta && po) ? '\n\nℹ️ _*AQ* / *diluída* / *caneta* no nome = já vem pronta para uso. *Liofilizada* / *bujões* = em pó, para diluir com a água bacteriostática._' : '';
+}
 function ehRemoverItem(n) {
   const t = String(n || '');
   if (/tirar (uma |umas |outra |outras |minha |minhas |algumas |a |as |mais uma |so uma |só uma )?duvidas?/.test(t)) return false;
@@ -6984,6 +7051,9 @@ exports.handler = async (event) => {
         await saveSession(sid, { ...session, state:'CARRINHO' });
         return respond(msgCarrinhoMenu(session.carrinho));
       }
+      // v133: reclamação ("não consigo pagar no Pix / usar o cashback… pra finalizar a compra") não é pedido de fechar — a IA responde (caso 01/12)
+      const _reclama133 = /\bnao (consigo|consegui|estou conseguindo|to conseguindo|deu|da certo|funciona|funcionou)\b/.test(n) && /\b(pix|pagar|pagamento|cashback|cashbak|link|cartao|cupom)\b/.test(n);
+      if (ehFinalizar && _reclama133) return await responderComIA(sid, mensagem, contextoLista(session), respond);
       if (ehFinalizar) {
         return await irParaCheckout(session, sid, respond);
       }
@@ -7062,6 +7132,39 @@ exports.handler = async (event) => {
       const _sR = { ...session, state: 'RASTREAR', errosSeguidos: 0 };
       await saveSession(sid, _sR);
       return await tratarRastreio(_sR, sid, mensagem, n, respond);
+    }
+
+    // ═══ v133 ── recusa de item · palavra "dúvida" no fechamento · dúvida de diluição ═══
+    {
+      const _F133 = ['CARRINHO','ESTADO','FRETE','OBS_PERGUNTA','PERGUNTA_CUPOM','CONFIRMAR'];
+      const _car133 = session.carrinho || [];
+      if (_F133.indexOf(state) >= 0 && _car133.length && !_ehMidiaMsg && !_ehNavegacao) {
+        const _iRec = itemRecusadoNoCarrinho(n, _car133);
+        if (_iRec >= 0) {
+          const _novo = _car133.slice(); const _rem = _novo.splice(_iRec, 1)[0];
+          console.log('[ITEM-RECUSADO] state:', state, '| item:', _rem && _rem.nome);
+          if (!_novo.length) {
+            await saveSession(sid, { ...session, state:'MENU', carrinho: [], simulouParcela: false, aguardaDuvida: false });
+            return respond(`🗑️ Tirei *${_rem.nome}*. Seu carrinho ficou vazio.\n\nEscolha um produto pra continuar:\n\n` + buildMenuPrincipal());
+          }
+          await saveSession(sid, { ...session, state:'CARRINHO', carrinho: _novo, simulouParcela: false, aguardaDuvida: false });
+          return respond(`🗑️ Tirei *${_rem.nome}* do seu pedido.\n\n${msgCarrinhoMenu(_novo)}`);
+        }
+        if (/^(duvida|duvidas|uma duvida|tenho (uma )?duvida|tenho duvidas|(quero|queria) tirar (uma )?duvida)[.!]*$/.test(n.trim())) {
+          await saveSession(sid, { ...session, aguardaDuvida: true, errosSeguidos: 0 });
+          return respond(`Claro! 😊 Pode mandar sua dúvida aqui mesmo que eu respondo.\n\n_Seu pedido continua guardado — depois é só digitar *${state === 'CONFIRMAR' ? 'resumo' : 'finalizar'}* pra voltar ao fechamento._`);
+        }
+        if (session.aguardaDuvida && String(mensagem || '').trim().split(/\s+/).length >= 3) {
+          await saveSession(sid, { ...session, aguardaDuvida: false, errosSeguidos: 0 });
+          return await responderComIA(sid, mensagem, contextoLista(session), respond);
+        }
+      }
+      if (state && _DADO_LIVRE.indexOf(state) < 0 && ['AGUARDAR_COMPROVANTE','PROTO_ESCOLHER','PROTO_TIPO','POS_TABELA_FRAC'].indexOf(state) < 0 && !/^(ATACADO|ATK_)/.test(state)
+          && !_ehMidiaMsg && !_ehNavegacao && ehDuvidaDiluicao(n) && !ehPedidoFracionamento(n)) {
+        console.log('[DUVIDA-DILUICAO] state:', state);
+        await saveSession(sid, { ...session, errosSeguidos: 0 });
+        return await responderComIA(sid, mensagem, contextoLista(session), respond);
+      }
     }
 
     // ── NOME DE PRODUTO VALE EM QUALQUER ESTADO (17/09/2026) ──────────────────
@@ -7265,7 +7368,7 @@ exports.handler = async (event) => {
           `Oi de novo! 😊 Você já tinha começado uma compra e ainda tem *${_car.length} ${_car.length>1?'itens':'item'}* no carrinho:\n\n` +
           `${resumoCarrinho(_car)}\n\n` +
           `Quer *continuar essa compra* ou *começar do zero*?\n\n` +
-          `1️⃣ Continuar de onde parei\n2️⃣ Começar uma nova compra (esvaziar o carrinho)`
+          `1️⃣ Continuar de onde parei\n2️⃣ Começar uma nova compra (esvaziar o carrinho)\n3️⃣ Outro assunto (rastreio, dúvida) — o carrinho fica guardado`
         );
       }
       await saveSession(sid, { ...session, state:'TRIAGEM' });
@@ -7274,8 +7377,9 @@ exports.handler = async (event) => {
     // Retomada do carrinho salvo (cliente escolheu continuar ou zerar)
     if (state === 'RETOMAR_CARRINHO') {
       if (num === 1) { await saveSession(sid, { ...session, state:'CARRINHO' }); return respond(`Boa, continuando sua compra! 🛒\n\n${msgCarrinhoMenu(session.carrinho || [])}`); }
-      if (num === 2) { await saveSession(sid, { state:'TRIAGEM' }); return respond(`Prontinho, comecei um carrinho novo! 🧹\n\n${buildTriagem()}`); }
-      if (!ehIntencaoRastreio(n, mensagem)) return respond('Digite *1* para continuar sua compra de antes ou *2* para começar do zero:');
+      if (num === 2) { await saveSession(sid, { state:'MENU' }); return respond(`Prontinho, comecei um carrinho novo! 🧹\n\n${buildMenuPrincipal()}`); }   // v133: direto no menu de compra
+      if (num === 3) { await saveSession(sid, { ...session, state:'TRIAGEM' }); return respond(`Sem problema, seu carrinho fica guardado. 😊\n\n${buildTriagem()}`); }   // v133
+      if (!ehIntencaoRastreio(n, mensagem)) return respond('Digite *1* para continuar sua compra de antes, *2* para começar do zero ou *3* para outro assunto:');
       // v85: "meus pedidos" / "rastreamento" / nº do pedido aqui é rastreio — segue pro rastreio universal (o carrinho continua salvo).
     }
 
@@ -7444,6 +7548,7 @@ exports.handler = async (event) => {
         const _incU = respostaIdIncompleto(mensagem, true);   // v81: "cadê meu pedido S012" → pede dia e mês
         if (_incU) return respond(_incU + `\n\n_Ou digite *menu* para voltar._`);
         await aquecerRastreio();   // v109
+        { const _rt133 = await rastreioDoTelefone(sid, respond); if (_rt133) return _rt133; }   // v133: pedido conhecido deste telefone → consulta direto
         return respond(`*📦 RASTREAR MEU PEDIDO*\n\nMe envia o *número do pedido*, seu *CPF* ou o *e-mail* da compra que eu consulto o status pra você na hora! 😊\n\n_Digite *menu* para voltar._`);
       }
       // Já mandou o dado (CPF/pedido/email) → rastreia direto, sem perder o estado de compra.
@@ -7472,6 +7577,7 @@ exports.handler = async (event) => {
         return await fazerRastreio(extrairTermoRastreio(mensagem), respond, mensagem);
       }
       if (_pedeRastreio) {
+        { const _rt133 = await rastreioDoTelefone(sid, respond); if (_rt133) return _rt133; }   // v133
         return respond(`*📦 RASTREAR MEU PEDIDO*\n\nMe envia o *número do pedido* (começa com *VF-*), seu *CPF* ou o *e-mail* da compra que eu consulto o status pra você na hora! 😊\n\n_Seu pedido de atacado continua salvo aqui — depois é só seguir de onde parou._`);
       }
     }
@@ -7710,6 +7816,7 @@ exports.handler = async (event) => {
       if (num === 2) {
         await saveSession(sid, { ...session, state:'RASTREAR' });
         await aquecerRastreio();   // v109
+        { const _rt133 = await rastreioDoTelefone(sid, respond); if (_rt133) return _rt133; }   // v133
         return respond(`*📦 RASTREAR MEU PEDIDO*\n\nMe envia o *número do pedido*, seu *CPF* ou o *e-mail* da compra que eu consulto o status pra você na hora! 😊\n\n_(Pode digitar do jeito que for: com pontos, sem pontos, com traço... eu entendo.)_\n\n_Digite *menu* para voltar._`);
       }
       if (num === 3) { await saveSession(sid, { ...session, state:'FRETE_AVULSO' }); return respond('🚚 *Consultar frete*\n\nMe diz o seu estado (sigla) que eu calculo na hora!\nExemplo: RJ, SP, MG, DF, BA...'); }
@@ -8162,6 +8269,7 @@ exports.handler = async (event) => {
       if (!opts) {
         const _dv = await checkoutDesvio(session, sid, n, respond);   // quer pôr mais produto / digitou nome de produto
         if (_dv) return _dv;
+        if (String(mensagem || '').trim().split(/\s+/).length >= 4) return await responderComIA(sid, mensagem, contextoLista(session), respond);   // v133 (caso 01/12: reclamação virou "Estado … não reconhecido")
         return respond(`Estado *${String(mensagem || '').trim().slice(0, 40)}* não reconhecido.\nDigite a sigla do seu estado (ex: RJ, SP, MG):`);
       }
       const freteStr = freteOpcoesTexto(opts);
@@ -8190,6 +8298,7 @@ exports.handler = async (event) => {
         }
         const _dv = await checkoutDesvio(session, sid, n, respond);
         if (_dv) return _dv;
+        if (String(mensagem || '').trim().split(/\s+/).length >= 4) return await responderComIA(sid, mensagem, contextoLista(session), respond);   // v133 (caso 01/12: "qual gel da cooper" → "Não entendi. Escolha o frete")
         return respond(`Não entendi. 😊 Escolha o frete pelo número:\n\n${freteOpcoesTexto(opts)}\n\n_Quer colocar mais produtos antes? Digite *mais*._`);
       }
       const frete = opts[_iFrete];
@@ -8868,6 +8977,7 @@ exports.handler = async (event) => {
       await Promise.all(_tarefas);
 
       await marcarPedidoConfirmado(num_pedido);   // v109: aviso de pagamento repetido depois disto é ignorado
+      await guardarUltimoPedido(sid, num_pedido);   // v133: "status do meu pedido" passa a consultar direto
       await deleteAguardandoDados(sid);
       await deleteSession(sid);
       // Se o recibo já saiu pelo canal direto, responde vazio (evita duplicar). Se o envio
