@@ -10,6 +10,3 @@
   timeout = 26
 [functions."conta-cliente"]
   timeout = 26
-
-# 03/12/2026 — o webhook da Z-API (instância Michel BOT) foi salvo com o endereço digitado errado ("functios"). Até trocar no painel da
-# Z-API, a função de borda desvio-atendimento entrega as chamadas na função certa. (Regra de [[redirects]] não vale para /.netlify/*.)
