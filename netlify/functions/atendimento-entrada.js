@@ -1,4 +1,8 @@
-/* atendimento-entrada.js — ENTRADA do robô de atendimento do número da VitaFlow (11) 91133-8515  ·  v1  ·  03/12/2026
+/* atendimento-entrada.js — ENTRADA do robô de atendimento do número da VitaFlow (11) 91133-8515  ·  v1.1  ·  04/12/2026
+   v1.1 (04/12, Thiago: gravar áudio normal e ele sair em outra voz, marcando a conversa "no próprio whatsapp"): o que o DONO escreve ou
+   grava no grupo de bastidor (nome em vitaflow_sync/atendimento/voz/config.grupo, padrão "Voz") vai para vitaflow_sync/atendimento/voz/fila.
+   Quem lê é o serviço voz.py do servidor. Mensagem de OUTRA pessoa nesse grupo, e qualquer outro grupo, continuam ignorados. Vale em
+   qualquer modo do robô (a troca de voz não depende do Michel). O resto é igual à v1 (03/12/2026).
    Thiago (03/12): robô respondendo no número da VitaFlow "como se fosse eu"; primeiro em modo SÓ LENDO (sombra).
    Esta função é o webhook da instância Z-API desse número ("Ao receber" + "Notificar as enviadas por mim").
    NESTA VERSÃO ELA NUNCA ENVIA NADA A NINGUÉM: só põe na fila vitaflow_sync/atendimento/fila o que o cliente mandou e o que o dono
@@ -8,7 +12,7 @@
      - mensagem do cliente (texto, áudio, foto, vídeo, documento) ..................... { eu: false }
      - mensagem que o dono mandou pelo celular/WhatsApp Web (fromMe, não fromApi) ...... { eu: true }
      - mensagem que o próprio robô mandar no futuro (fromApi) .......................... ignorada
-   NÃO ENTRA: grupo, canal, status, lista de transmissão, edição, modo "desligado", instância diferente da configurada.
+   NÃO ENTRA: grupo (fora o de bastidor da voz, só o que o dono manda), canal, status, lista de transmissão, edição, modo "desligado", instância diferente da configurada.
 
    CONFIG (Firebase vitaflow_sync/atendimento/config): { modo: 'desligado' | 'sombra' | 'teste' | 'ligado', pausado: true|false }
      Sem config = 'desligado' (nada entra na fila). O painel grava ali.
@@ -17,7 +21,7 @@
      ATD_ZAPI_INSTANCE   id da instância Z-API do número da VitaFlow (NOVA). Sem ela a função não aceita nada.
      FIREBASE_SECRET     (já existe)
    GET = "atendimento-entrada v1 ok" (sem dado nenhum). */
-var VERSAO = 'v1';
+var VERSAO = 'v1.1';
 var FB = 'https://pricehub-f0236-default-rtdb.firebaseio.com';
 var FB_SECRET = process.env.FIREBASE_SECRET || '';
 var INSTANCIA = process.env.ATD_ZAPI_INSTANCE || '';
@@ -55,6 +59,13 @@ function tipoDaMensagem(body) {
   if (body.document) return { tipo: 'documento', texto: String(body.document.caption || body.document.fileName || ''), url: body.document.documentUrl || '' };
   return { tipo: 'outro', texto: '' };
 }
+function normNome(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+/* v1.1: o grupo é o de bastidor? Pelo id gravado no painel (config.grupo_id) ou pelo nome (config.grupo, padrão "Voz") */
+function grupoDaVoz(c, cfgVoz) {
+  var id = cfgVoz && String(cfgVoz.grupo_id || '');
+  if (id) return id === c.item.grupo;
+  return normNome(c.nomeGrupo) === normNome((cfgVoz && cfgVoz.grupo) || 'Voz');
+}
 function modoDe(cfg) {
   var m = cfg && String(cfg.modo || '');
   return (m === 'sombra' || m === 'teste' || m === 'ligado') ? m : 'desligado';
@@ -65,7 +76,15 @@ function classificar(body, instancia, agora) {
   if (!body || typeof body !== 'object') return { ok: false, motivo: 'json invalido' };
   if (String(body.instanceId || '') !== String(instancia)) return { ok: false, motivo: 'outra instancia' };
   if (body.type && body.type !== 'ReceivedCallback') return { ok: false, motivo: 'tipo ' + body.type };
-  if (body.isGroup || body.isNewsletter || body.isStatusReply || body.broadcast) return { ok: false, motivo: 'ignorado' };
+  if (body.isNewsletter || body.isStatusReply || body.broadcast) return { ok: false, motivo: 'ignorado' };
+  if (body.isGroup || String(body.phone || '').indexOf('-group') >= 0) {            /* v1.1: grupo só serve para a troca de voz, e só o que o dono manda */
+    if (!body.fromMe || body.fromApi === true || body.isEdit) return { ok: false, motivo: 'ignorado' };
+    var mv = tipoDaMensagem(body), gid = String(body.phone || '');
+    if (!gid || (mv.tipo !== 'texto' && mv.tipo !== 'audio')) return { ok: false, motivo: 'ignorado' };
+    var sv = chaveFb(String(body.messageId || '')).replace(/[^A-Za-z0-9_-]/g, '').slice(-8) || String(Math.floor(Math.random() * 1e6));
+    return { ok: true, voz: true, nomeGrupo: String(body.chatName || ''), chave: agora + '_' + sv,
+      item: { t: agora, grupo: gid, mid: String(body.messageId || ''), tipo: mv.tipo, texto: String(mv.texto || '').slice(0, 300), url: mv.url || '' } };
+  }
   if (body.isEdit) return { ok: false, motivo: 'edicao' };
   var phone = String(body.phone || '');
   if (!phone || phone.indexOf('-group') >= 0) return { ok: false, motivo: 'sem telefone' };
@@ -79,13 +98,21 @@ function classificar(body, instancia, agora) {
       nome: body.fromMe ? '' : String(body.senderName || body.chatName || '').slice(0, 80),
       tipo: m.tipo, texto: String(m.texto || '').slice(0, 4000), url: m.url || '' } };
 }
-exports._teste = { classificar: classificar, modoDe: modoDe, tipoDaMensagem: tipoDaMensagem, chaveLid: chaveLid };
+exports._teste = { grupoDaVoz: grupoDaVoz, classificar: classificar, modoDe: modoDe, tipoDaMensagem: tipoDaMensagem, chaveLid: chaveLid };
 exports.handler = async function (event) {
   var resp = function (code, txt) { return { statusCode: code, body: txt }; };
   if (event.httpMethod !== 'POST') return resp(200, 'atendimento-entrada ' + VERSAO + ' ok');
   var body; try { body = JSON.parse(event.body || '{}'); } catch (e) { return resp(200, 'json invalido'); }
   var c = classificar(body, INSTANCIA, Date.now());
   if (!c.ok) return resp(200, c.motivo);
+  if (c.voz) {
+    var cfgVoz = await fbGet(RAIZ + '/voz/config');
+    if (cfgVoz === undefined) return resp(200, 'nao li a config da voz — nada entrou');
+    if (!grupoDaVoz(c, cfgVoz)) return resp(200, 'ignorado');
+    var okV = await fbPut(RAIZ + '/voz/fila/' + c.chave, c.item);
+    if (!okV) console.error('[atendimento-entrada] nao gravei na fila da voz');
+    return resp(200, okV ? 'voz na fila' : 'falhou a fila da voz');
+  }
   var cfg = await fbGet(RAIZ + '/config');
   if (cfg === undefined) return resp(200, 'nao li a config — nada entrou');
   if (modoDe(cfg) === 'desligado') return resp(200, 'desligado');
