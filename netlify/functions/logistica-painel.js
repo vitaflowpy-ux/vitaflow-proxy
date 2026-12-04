@@ -1,6 +1,10 @@
 'use strict';
 /* =============================================================================
-   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v26  ·  05/11/2026
+   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v27  ·  03/12/2026
+   v27 (03/12, Thiago: pedido do Daniel que saiu de SP aparecia para o cliente como saindo de MS/PJC): na rodada de códigos, quando
+     o cliente tinha 2 pedidos lançados no Daniel e só um já tinha código, o envio SEM código "disputava" o mesmo pedido da planilha
+     e os dois viravam dúvida ("2 códigos para o mesmo pedido") — nem o código nem a ORIGEM (SP) eram gravados, e o rastreio mostrava
+     a origem padrão do Daniel (MS). Agora, em parear(), envio sem código nenhum não disputa: o que tem código é gravado. Resto = v26.
    v26 (05/11, Thiago: "calcular o prazo baseado nos meus dados" para o envio FULL saindo de SP — "pode fazer"):
      acao 'prazos_origem' (só leitura, login de admin): o tempo da TRANSPORTADORA (postado → entregue, dias úteis) por
      ORIGEM do envio (coluna ORIGEM; sem ela, a regra de sempre do rastreio-consulta) × ESTADO, e por origem × transportadora;
@@ -932,7 +936,10 @@ function parear(cands, rows) {
   });
   Object.keys(porRow).forEach(function (k) {
     var x = porRow[k];
+    /* v27: envio que ainda NÃO tem código nenhum (nem AA) não disputa o pedido com o envio que já tem — só os que têm código contam */
+    var comCod = x.cs.filter(function (c) { return (c.cods && c.cods.length) || c.aa || c.real; });
     if (x.cs.length === 1) certos.push({ c: x.cs[0], r: x.r });
+    else if (comCod.length === 1) certos.push({ c: comCod[0], r: x.r });
     else x.cs.forEach(function (c) { duvidas.push({ c: c, rows: [x.r], por: x.cs.length + ' códigos para o mesmo pedido' }); });
   });
   return { certos: certos, duvidas: duvidas, fora: fora };
