@@ -1,6 +1,8 @@
 'use strict';
 /* =============================================================================
-   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v30  ·  05/12/2026
+   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v31  ·  05/12/2026
+   v31 (05/12, Thiago: "qualquer pessoa vê que se trata da mesma pessoa, obviamente é essa regra que está errada"): "João Pedro Silva Sa…" casa com
+        João Pedro Silva Santos — com 2 ou mais nomes inteiros batendo, o resto cortado vale com qualquer tamanho.
    v30 (05/12, print do Thiago: "Allan Gouveia Afons" da lista da J&T deu "sem pedido" com o VF-0112-M053 existindo): o Colar códigos
         aceita nome CORTADO — a última palavra colada pode ser só o começo da palavra do nome do pedido (colarNomeBate).
    v29 (05/12, Thiago: "quero uma ferramenta onde eu apenas cole um print ou um texto e o sistema reconheça os códigos de rastreio e já
@@ -1817,7 +1819,7 @@ function colarNomeBate(a, b) {
      desde a primeira, e a ÚLTIMA pode ser só o começo (3 letras ou mais) da palavra seguinte do nome do pedido. */
   if (ta.length < 2 || ta.length > tb.length) return false;
   var ult = ta[ta.length - 1];
-  if (ult.length < 3) return false;
+  if (ta.length < 3 && ult.length < 3) return false;   /* v31: com 2 ou mais nomes inteiros antes ("João Pedro Silva Sa…") o resto cortado vale com qualquer tamanho; com 1 só, pede 3 letras */
   for (var i = 0; i < ta.length - 1; i++) if (ta[i] !== tb[i]) return false;
   return tb[ta.length - 1].indexOf(ult) === 0;
 }
