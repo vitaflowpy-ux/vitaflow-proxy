@@ -1,6 +1,17 @@
 'use strict';
 /* =============================================================================
-   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v27  ·  03/12/2026
+   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v28  ·  04/12/2026
+   v28 (04/12, Thiago: "corrija o motivo disso ter acontecido" — pedido de 20/11 em que 3 produtos do Daniel ficaram como comprados no
+     Compras mas NUNCA foram pedidos no site dele; o Daniel postou só os 2 itens de PJC do cliente (pedido só com item a R$ 0, "Brinde")
+     e a rodada gravou o código desse pacote como se fosse o pacote dos produtos do Daniel — o sistema passou a dizer que tudo tinha ido):
+     1) o coletor do site do Daniel manda também, por pedido, quantas linhas têm PREÇO (np), quantas são "Brinde" a R$ 0 (nb) e quantas
+        são R$ 0 por outro motivo (nj: água de cortesia, "já pago no pedido X");
+     2) CONFERENTE novo a cada rodada (conferirDanielSite): para cada cliente, as linhas de produto do Daniel marcadas como COMPRADAS no
+        Compras (vitaflow_compras) têm de existir como linhas PAGAS em pedidos do site dele. Faltou → fica em codigos/daniel_sem_pedido,
+        volta na resposta da rodada e vai 1 aviso no Telegram quando a lista muda (TELEGRAM_TOKEN / TELEGRAM_CHAT, já existentes);
+     3) trava no casamento: envio do Daniel que só tem "Brinde" (np = 0, nj = 0) NÃO é gravado sozinho num pedido que tem produto
+        próprio do Daniel comprado no Compras — vira dúvida do tipo so_pjc, com o motivo escrito.
+     Sem o Compras lido (falha de leitura) a rodada segue igual à v27. Resto = v27.
    v27 (03/12, Thiago: pedido do Daniel que saiu de SP aparecia para o cliente como saindo de MS/PJC): na rodada de códigos, quando
      o cliente tinha 2 pedidos lançados no Daniel e só um já tinha código, o envio SEM código "disputava" o mesmo pedido da planilha
      e os dois viravam dúvida ("2 códigos para o mesmo pedido") — nem o código nem a ORIGEM (SP) eram gravados, e o rastreio mostrava
@@ -958,6 +969,7 @@ function casarCodigos(e) {
   });
   pend.forEach(function (p) { if (p.cpf.length === 11) (pendCpf[p.cpf] = pendCpf[p.cpf] || []).push(p); });
 
+  var propriosDan = (e.danielProprios && typeof e.danielProprios === 'object') ? e.danielProprios : null;   /* v28 */
   var aplicar = [], duvidas = [], res = { pendentes: pend.length, daniel_pedidos: 0, onlog_cpfs: 0, onlog_objetos: 0, sem_pedido: 0, antigos: 0, sem_cpf: 0, onlog_erros: 0, onlog_cancelados: 0 };
   var certos = [];   /* {fonte, r, item} — conferidos no fim: o mesmo pedido não pode receber de duas fontes */
   function duvida(fonte, tipo, c, rows, por) {
@@ -998,6 +1010,7 @@ function casarCodigos(e) {
       return;
     }
     var c = { ts: ts, cods: novos, origem: origem, cpf: cpf, nome: txt(o.nome, 60), cep: cepDe(o.cep), ref: txt(o.oc, 30),
+      soBrinde: Number(o.np) === 0 && Number(o.nb) > 0 && !(Number(o.nj) > 0),   /* v28: o envio só tem item de PJC ("Brinde" a R$ 0) */
       transp: novos[0] ? transpPorFormato(novos[0]) : '', situacao: ({ in_transit: 'em trânsito no site do Daniel', delivered: 'entregue no site do Daniel' })[String(o.st || '')] || txt(o.st, 20) };
     if (cpf.length !== 11) { if (novos.length) res.sem_cpf++; return; }
     if (!novos.length && (!origem || agora - ts > 30 * DIA)) return;   /* sem código: só serve pra adiantar a origem */
@@ -1025,6 +1038,11 @@ function casarCodigos(e) {
     par.certos.forEach(function (x) {
       var c = x.c, r = x.r;
       if (c.cep && r.cep && c.cep !== r.cep) { if (c.cods.length) duvida('daniel', 'cep_diferente', c, [r], 'o CEP do envio é diferente do CEP do pedido'); return; }
+      /* v28: envio só com item de PJC não vira "o pacote do Daniel" de um pedido que tem produto próprio do Daniel comprado */
+      if (c.soBrinde && propriosDan) {
+        var prD = propriosDan[String(r.pai || r.pedido || '').trim().toUpperCase()];
+        if (prD && prD.n > 0) { if (c.cods.length) duvida('daniel', 'so_pjc', c, [r], 'este envio do Daniel só tem item de PJC (R$ 0); os ' + prD.n + ' produto(s) do Daniel deste pedido não estão nele — confira se foram pedidos no site do Daniel'); return; }
+      }
       if (!c.cods.length) {   /* ainda sem código: só adianta a origem */
         if (c.origem && r.origCol !== c.origem) certos.push({ fonte: 'daniel', r: r, itens: [{ pedido: r.pedido, origem: c.origem, _fonte: 'daniel', _tipo: 'origem' }] });
         return;
@@ -1147,12 +1165,15 @@ async function conferirTicket(tk, agora) {
   var t = await fbLerOu(COD + '/ticket');
   return !!(t && t.h === sha(tk) && Number(t.exp) > agora);
 }
+function numLin(v) { var n = Number(v); return (v == null || v === '' || isNaN(n) || n < 0) ? -1 : Math.min(999, Math.floor(n)); }   /* v28 */
 function limparEntrada(fonte, itens) {
   itens = Array.isArray(itens) ? itens : [];
   if (fonte === 'daniel') return itens.slice(0, 600).map(function (o) {
     o = o || {};
     return { oc: txt(o.oc, 30), st: txt(o.st, 20), c1: txt(o.c1, 40), c2: txt(o.c2, 40), rg: txt(o.rg, 12), cpf: cpf11(o.cpf).slice(0, 14),
-      nome: txt(o.nome, 60), cep: cepDe(o.cep), cr: tsDe(o.cr) };
+      nome: txt(o.nome, 60), cep: cepDe(o.cep), cr: tsDe(o.cr),
+      /* v28: linhas com preço · "Brinde" a R$ 0 · R$ 0 por outro motivo (-1 = coletor antigo, não veio) */
+      np: numLin(o.np), nb: numLin(o.nb), nj: numLin(o.nj) };
   });
   if (fonte === 'onlog_status') return itens.slice(0, 400).map(function (o) {   /* v9: situação dos objetos (consulta por código) */
     o = o || {};
@@ -1429,6 +1450,103 @@ async function onlogStatusProcessar(agora) {
   return Object.assign({ ok: true }, resumo);
 }
 
+/* ============================ v28: CONFERENTE "comprado no Daniel × pedido no site dele" (funções puras — testadas) ============================ */
+function nomeChave(s) { return R.semAcentoUp(String(s || '')).replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+/* vitaflow_compras → { 'VF-…': { n: linhas de produto PRÓPRIO do Daniel num grupo COMPRADO, em: quando comprou (ms), itens: ['1x A', …] } }
+   Item "vai pelo Daniel" comprado em loja do freteiro tem OUTRA loja no fornecedor — não entra (não é produto do Daniel). */
+function danielProprios(compras) {
+  var out = {};
+  if (!compras || typeof compras !== 'object') return out;
+  Object.keys(compras).forEach(function (k) {
+    var c = compras[k];
+    if (!c || typeof c !== 'object') return;
+    var itens = Array.isArray(c.itens) ? c.itens : (c.itens && typeof c.itens === 'object' ? Object.keys(c.itens).map(function (i) { return c.itens[i]; }) : []);
+    var gs = (c.grupos && typeof c.grupos === 'object') ? c.grupos : {};
+    var n = 0, em = 0, lista = [];
+    itens.forEach(function (it) {
+      if (!it || !it.fornecedor || familia(it.fornecedor) !== 'DANIEL') return;
+      var g = gs[it.fornecedor];
+      if (!g || !g.comprado) return;
+      n++;
+      var t = Date.parse(String(g.compradoEm || '')); if (!isNaN(t) && t > em) em = t;
+      lista.push((Number(it.qtd) || 1) + 'x ' + txt(it.nome || it.textoExato || it.textoOriginal || '?', 70));
+    });
+    if (n) out[String(c.__k || k).trim().toUpperCase()] = { n: n, em: em, itens: lista };
+  });
+  return out;
+}
+/* Para cada CLIENTE: linhas próprias do Daniel compradas no Compras × linhas PAGAS nos pedidos dele no site do Daniel.
+   Devolve os pedidos em que faltam linhas. Só entra pedido pago, não cancelado, confirmado na janela e comprado há mais de
+   `esperaH` horas (tempo de lançar). Linha D feita à mão (sem PEDIDO_ORIGINAL) não conta em dobro: linha D nunca entra. */
+function conferirDanielSite(e) {
+  var agora = e.agora || Date.now(), janela = (Number(e.janelaDias) || 45) * DIA, espera = (e.esperaH == null ? 24 : Number(e.esperaH)) * 3600000;
+  var prop = e.proprios || {}, site = e.daniel || [];
+  /* pedido do site sem lista de itens vem com np = -1; se NENHUM veio com as linhas, é o coletor antigo → não confere (não acusa ninguém) */
+  if (!site.length || !site.some(function (o) { return Number(o.np) >= 0; })) return { ok: false, motivo: 'o site do Daniel não veio com as linhas de cada pedido (coletor antigo)', itens: [] };
+  var clientes = {}, porCpf = {}, porNome = {}, seq = 0;
+  (e.peds || []).forEach(function (p) {
+    var num = String(p.pedido || '').trim().toUpperCase();
+    if (!num || /^VF-\d{4}-D/.test(num) || p.pai) return;
+    var x = prop[num]; if (!x || !x.n) return;
+    if (p.naoPagou || /CANCEL|REEMBOLS/.test(String(p.st || ''))) return;
+    if (!p.tConf || agora - p.tConf > janela) return;
+    if (x.em && agora - x.em < espera) return;
+    var cpf = String(p.cpf || ''), nk = nomeChave(p.nome);
+    var cl = (cpf.length === 11 && porCpf[cpf]) || (nk && porNome[nk]) || null;
+    if (!cl) { cl = clientes[++seq] = { cpfs: {}, nomes: {}, peds: [] }; }
+    if (cpf.length === 11) { cl.cpfs[cpf] = 1; porCpf[cpf] = cl; }
+    if (nk) { cl.nomes[nk] = 1; porNome[nk] = cl; }
+    cl.peds.push({ pedido: p.pedido, nome: p.nome, t: p.tConf, n: x.n, resta: x.n, itens: x.itens });
+  });
+  var faltam = [];
+  Object.keys(clientes).forEach(function (k) {
+    var cl = clientes[k];
+    cl.peds.sort(function (a, b) { return a.t - b.t; });
+    var ords = site.filter(function (o) {
+      if (/cancel/i.test(String(o.st || '')) || !(Number(o.np) > 0)) return false;
+      var c = cpf11(o.cpf), nk = nomeChave(o.nome);
+      return (c.length === 11 && cl.cpfs[c]) || (nk && cl.nomes[nk]);
+    }).map(function (o) { return { t: tsDe(o.cr), np: Number(o.np) }; }).sort(function (a, b) { return a.t - b.t; });
+    ords.forEach(function (o) {
+      var resto = o.np;
+      cl.peds.forEach(function (p) { if (resto <= 0 || p.resta <= 0 || o.t < p.t - DIA) return; var usa = Math.min(resto, p.resta); p.resta -= usa; resto -= usa; });
+    });
+    cl.peds.forEach(function (p) { if (p.resta > 0) faltam.push({ pedido: p.pedido, cliente: txt(String(p.nome || '').split(' ')[0], 30), data: ddmmaa(p.t), faltam: p.resta, linhas: p.n, itens: p.itens }); });
+  });
+  faltam.sort(function (a, b) { return a.pedido < b.pedido ? -1 : 1; });
+  return { ok: true, itens: faltam };
+}
+function textoDanielSemPedido(itens) {
+  var l = ['⚠️ DANIEL — comprado no Compras, mas SEM pedido pago no site dele', ''];
+  itens.slice(0, 15).forEach(function (x) {
+    l.push('• ' + x.pedido + ' (' + x.cliente + ', ' + x.data + ') — ' + (x.faltam === x.linhas ? 'nenhum dos ' + x.linhas + ' produtos está no site' : 'faltam ' + x.faltam + ' de ' + x.linhas + ' produtos'));
+    x.itens.slice(0, 8).forEach(function (i) { l.push('    ' + i); });
+  });
+  if (itens.length > 15) l.push('… e mais ' + (itens.length - 15));
+  l.push('', 'Confira em Meus Pedidos no site do Daniel. Se não foi pedido: desmarque o "comprado" do Daniel no Compras e compre.');
+  return l.join('\n');
+}
+async function tgAviso(texto) {
+  var t = process.env.TELEGRAM_TOKEN, c = process.env.TELEGRAM_CHAT || '8660563352';
+  if (!t) return { ok: false, erro: 'sem TELEGRAM_TOKEN' };
+  try {
+    var r = await fetch('https://api.telegram.org/bot' + t + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: c, text: String(texto).slice(0, 3900) }) });
+    return { ok: r.ok };
+  } catch (eT) { return { ok: false, erro: String(eT && eT.message || eT) }; }
+}
+/* roda no fim da rodada: grava a lista e avisa quando ela MUDA (lista igual à anterior não repete o aviso) */
+async function conferenteDaniel(op) {
+  var conf = conferirDanielSite({ peds: op.peds, daniel: op.daniel, proprios: op.proprios, agora: op.agora, janelaDias: op.janelaDias });
+  if (!conf.ok) return { ok: false, motivo: conf.motivo };
+  var ant = await fbLerOu(COD + '/daniel_sem_pedido');
+  var chave = conf.itens.map(function (x) { return x.pedido + ':' + x.faltam; }).join('|');
+  var mudou = !ant || String(ant.chave || '') !== chave;
+  var aviso = null;
+  if (mudou && conf.itens.length) aviso = await tgAviso(textoDanielSemPedido(conf.itens));
+  await fbReq('PUT', COD + '/daniel_sem_pedido', { ts: op.agora, chave: chave, itens: conf.itens, avisado: aviso ? !!aviso.ok : (ant ? !!ant.avisado : false) });
+  return { ok: true, n: conf.itens.length, itens: conf.itens, avisou: !!(aviso && aviso.ok), mudou: mudou };
+}
+
 /* ---- a rodada: casa o que veio (Daniel + Onlog) com os pendentes e grava os certos ---- */
 async function rodadaCodigos(op) {
   var agora = op.agora || Date.now();
@@ -1440,7 +1558,10 @@ async function rodadaCodigos(op) {
   if (ent.onlog && agora - Number(ent.onlog.ts) < ENTRADA_VALE_MS) { onl = ent.onlog.itens || []; fontes.onlog = { ts: ent.onlog.ts, n: onl.length }; }
   if (!dan && !onl) return { ok: false, erro: 'sem_entrada', msg: 'Nenhum dado novo do site do Daniel nem da Onlog (vale 1 hora). Rode a coleta de novo.' };
   var peds = montarPedidos(base);
-  var plano = casarCodigos({ peds: peds, daniel: dan || [], onlog: onl || [], ignorados: ign, agora: agora, janelaDias: cfg.codigos_janela_dias, duvidaDias: cfg.codigos_duvida_dias });
+  /* v28: produtos próprios do Daniel comprados no Compras (só quando veio dado do site dele). Falhou a leitura → segue como a v27. */
+  var propDan = null;
+  if (dan) { try { var cmp28 = await fbLerOu('vitaflow_compras'); if (cmp28 && typeof cmp28 === 'object') propDan = danielProprios(cmp28); } catch (eC28) { propDan = null; } }
+  var plano = casarCodigos({ peds: peds, daniel: dan || [], onlog: onl || [], ignorados: ign, agora: agora, janelaDias: cfg.codigos_janela_dias, duvidaDias: cfg.codigos_duvida_dias, danielProprios: propDan });
   if (!op.aplicar) return { ok: true, simulacao: true, fontes: fontes, resumo: plano.resumo, aplicar: plano.aplicar, duvidas: plano.duvidas };
 
   if (!atual || !atual.inicio || agora - Number(atual.inicio) > ENTRADA_VALE_MS) atual = { inicio: agora, tentados: {}, registros: [] };
@@ -1471,6 +1592,10 @@ async function rodadaCodigos(op) {
   await fbReq('PUT', COD + '/ultima', rodada);
   await fbReq('PUT', COD + '/rodadas/' + atual.inicio, { ts: agora, fontes: fontes, resumo: resumo });
   await fbReq('DELETE', COD + '/rodada_atual'); await fbReq('DELETE', COD + '/entrada'); await fbReq('DELETE', COD + '/ticket');
+  /* v28: conferente "comprado no Daniel × pedido no site dele" (não segura a rodada se falhar) */
+  var confDan = null;
+  if (dan && !propDan) confDan = { ok: false, motivo: 'não consegui ler o Compras (vitaflow_compras) nesta rodada — conferente não rodou' };
+  if (dan && propDan) { try { confDan = await conferenteDaniel({ peds: peds, daniel: dan, proprios: propDan, agora: agora, janelaDias: cfg.codigos_janela_dias }); } catch (eCD) { confDan = { ok: false, motivo: String(eCD && eCD.message || eCD) }; } }
   var mails = null;
   try { mails = await enviarPacotesPendentes(agora); } catch (eM) { mails = { erro: eM.message }; }
   /* v22: pedido que ganhou linha D nesta rodada (novoD) pede o e-mail dos pacotes (o Compras só pede quando ELE cria a linha D) */
@@ -1485,7 +1610,7 @@ async function rodadaCodigos(op) {
       catch (eD) { mails.novos_d.push({ pedido: ksD[iD], enviado: false, motivo: eD.message }); }
     }
   }
-  return { ok: true, resta: 0, fontes: fontes, resumo: resumo, aplicados: aplicados, recusados: recusados, duvidas: plano.duvidas, emails_pacotes: mails };
+  return { ok: true, resta: 0, fontes: fontes, resumo: resumo, aplicados: aplicados, recusados: recusados, duvidas: plano.duvidas, emails_pacotes: mails, daniel_sem_pedido: confDan };
 }
 
 /* ============================ E-MAIL "SEU PEDIDO VAI EM N PACOTES" ============================ */
@@ -1716,8 +1841,10 @@ function coletorDaniel(ticket) {
     if (!os.length) return { ok: false, erro: 'nenhum pedido veio do site' };
     var itens = os.map(function (o) {
       var d = o.dropCustomer || {}, e = o.deliveryAddress || {};
+      var its = Array.isArray(o.items) ? o.items : null, np = -1, nb = -1, nj = -1;   /* v28: linhas pagas · "Brinde" · R$ 0 por outro motivo */
+      if (its) { np = 0; nb = 0; nj = 0; its.forEach(function (it) { it = it || {}; if (Number(it.price) > 0) np++; else if (/brinde/i.test(String(it.note || ''))) nb++; else nj++; }); }
       return { oc: o.orderCode || '', st: o.status || '', c1: o.trackingCode || '', c2: o.trackingCode2 || '', rg: o.shippingRegion || '',
-        cpf: d.cpf || '', nome: d.name || '', cep: e.zipCode || '', cr: o.createdAt || '' };
+        cpf: d.cpf || '', nome: d.name || '', cep: e.zipCode || '', cr: o.createdAt || '', np: np, nb: nb, nj: nj };
     });
     var p = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ acao: 'codigos_entrada', ticket: ticket, fonte: 'daniel', itens: itens }) });
     var pj = await p.json();
@@ -2582,4 +2709,5 @@ exports.lib = { duplicadosLista: duplicadosLista, duplicadosAbertos: duplicadosA
   codigoCupomNovo: codigoCupomNovo, fsLerCupom: fsLerCupom, cuponsEnviar: cuponsEnviar, vistoVale: vistoVale /* v5 */, textoAtrasosPostagem: textoAtrasosPostagem /* v7 */,
   calcularPostagens: calcularPostagens, decidirPostagem: decidirPostagem, montarEmailPostagem: montarEmailPostagem, frasesAviso: frasesAviso /* v6 */,
   /* v9 */ onlogSituacao: onlogSituacao, objetosOnlog: objetosOnlog, onlogRegistro: onlogRegistro, onlogMontar: onlogMontar, onlogAlertas: onlogAlertas,
-  onlogStatusProcessar: onlogStatusProcessar, coletorOnlog: coletorOnlog, /* v10 */ avisoOnlog: avisoOnlog, textoAvisosOnlog: textoAvisosOnlog };
+  onlogStatusProcessar: onlogStatusProcessar, coletorOnlog: coletorOnlog, /* v10 */ avisoOnlog: avisoOnlog, textoAvisosOnlog: textoAvisosOnlog,
+  /* v28 */ danielProprios: danielProprios, conferirDanielSite: conferirDanielSite, textoDanielSemPedido: textoDanielSemPedido, coletorDaniel: coletorDaniel };
