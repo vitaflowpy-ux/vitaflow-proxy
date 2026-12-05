@@ -1,5 +1,8 @@
 // botconversa.js — VitaFlow Athena v4.2 — menu-driven + Promoção Relâmpago + reconhecimento por texto
 
+// v134 (05/12/2026 — Thiago: verificação do CPF na hora): na coleta de dados, CPF que não fecha o dígito verificador não é aceito; a Athena
+//   avisa "O CPF X não é válido" e pede de novo. Resto = v133.
+
 // v133 (02/12/2026 — Thiago: "faça tudo"; defeitos de FLUXO que a autocorreção marcou "precisa de código" de 30/11 a 02/12, com os casos reais):
 //   1) "usarcashback" junto vale · 2) item recusado ("não quero a oxandrolona") sai do carrinho em qualquer passo do fechamento ·
 //   3) "dúvida" no fechamento abre a pergunta (a IA responde, pedido guardado) · 4) frase que não é estado/frete vai para a IA (não mais
@@ -6334,8 +6337,12 @@ async function coletaLer(mensagem, coletaAntes, sid, session) {
   }
   if (rx.complemento && String(rx.complemento).length <= 60) poe('complemento', rx.complemento);
   poe('email', rx.email);
+  // v134 (05/12/2026, Thiago: "adicionar em todos os campos que o cpf deve ser preenchido uma forma de verificação na hora se o número digitado
+  //   é válido"): CPF que não fecha o dígito verificador NÃO é aceito — sai da coleta e a Athena pede de novo dizendo que esse número não existe.
+  let cpfInvalido = '';
+  if (coleta.cpf && !_cpfValido(coleta.cpf)) { cpfInvalido = String(coleta.cpf); delete coleta.cpf; }
   const ganhou = Object.keys(coleta).filter(function (k) { return coleta[k] && !antes[k]; });
-  return { coleta: coleta, completa: comPadrao(), ganhou: ganhou, usouIA: usouIA };
+  return { coleta: coleta, completa: comPadrao(), ganhou: ganhou, usouIA: usouIA, cpfInvalido: cpfInvalido };
 }
 
 // ═══ v91 — NO FECHAMENTO (estado/frete): cliente quer voltar e pôr mais produto, ou digita o nome de um produto ═══
@@ -8821,7 +8828,8 @@ exports.handler = async (event) => {
         await saveSession(sid, { ...session, coleta: coletaMsg, coletaTentativas: tentativas, coletaSemProgresso: semProgresso });
         // pelo canal direto: se o BotConversa reentregar a resposta antiga do webhook, ela vem vazia
         const _nadaAinda = !Object.keys(coletaMsg).some(k => COLETA_OBRIG.indexOf(k) >= 0 && coletaMsg[k]);
-        return await responderDireto(sid, coletaPergunta(faltam, _nadaAinda), respond, nomeAssistente);
+        const _avisoCpf = _lido.cpfInvalido ? `⚠️ O CPF *${_lido.cpfInvalido}* não é válido (os números não conferem). Confere e me manda de novo, por favor. 🙏\n\n` : '';   // v134
+        return await responderDireto(sid, _avisoCpf + coletaPergunta(faltam, _nadaAinda), respond, nomeAssistente);
       }
 
       const carrinho = session.carrinho || [];
