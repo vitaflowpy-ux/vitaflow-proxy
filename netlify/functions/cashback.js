@@ -329,6 +329,8 @@ function fichaLimpar(f) {
     alertas: fichaLista(f.alertas, function (a) { a = a || {}; var t = fichaTxt(a.t, 500); return t ? { t: t, forte: a.forte === true, forn: a.forn === true, em: fichaTxt(a.em, 10) } : null; }),
     ocorrencias: fichaLista(f.ocorrencias, function (o) { o = o || {}; var t = fichaTxt(o.t, 500); return t ? { t: t, data: fichaTxt(o.data, 10), pedido: fichaTxt(o.pedido, 30) } : null; }),
     reposicao: fichaLista(f.reposicao, function (r) { r = r || {}; var p = fichaTxt(r.produto, 200); return p ? { produto: p, em: fichaTxt(r.em, 10), feito: r.feito === true } : null; }),
+    brindes: fichaLista(f.brindes, function (g) { g = g || {}; var p = fichaTxt(g.produto, 200); return p ? { produto: p, em: fichaTxt(g.em, 10), motivo: fichaTxt(g.motivo, 300), enviado: g.enviado === true } : null; }),
+    notas: fichaLista(f.notas, function (n) { n = n || {}; var t = fichaTxt(n.t, 500); return t ? { t: t, data: fichaTxt(n.data, 10), tipo: fichaTxt(n.tipo, 30) } : null; }),
     cont: { compras: fichaNum(c.compras), extravios: fichaNum(c.extravios), seguro: fichaNum(c.seguro) },
     cont_obs: fichaTxt(f.cont_obs, 1000)
   };
