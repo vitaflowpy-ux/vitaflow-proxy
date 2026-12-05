@@ -1,6 +1,6 @@
 'use strict';
 /* =============================================================================
-   cashback.js — CASHBACK VITAFLOW  ·  v5  ·  05/12/2026
+   cashback.js — CASHBACK VITAFLOW  ·  v6  ·  05/12/2026 (v6 = v5 + ficha interna do cliente: adm_ficha_ler / adm_ficha_salvar)
    v5 (05/12, Thiago: "tem clientes que recebem produtos com algum problema e não querem troca, preferem ficar com crédito… outros que indicam
        clientes… eu dou esse percentual em créditos… que ele possa usar de qualquer forma no site ou na athena mesmo com promoção, com cupom" ·
        "crédito nunca vence. eu quero poder dar o crédito na mão para o cliente que eu quiser e além disso quero poder excluir o cashback
@@ -312,6 +312,43 @@ async function acaoAdmConsultar(b, agora) {
   }).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 20).map(function (m) { delete m.ts; return m; });
   return r;
 }
+/* ---------- v6 (05/12/2026): FICHA INTERNA do cliente (aba Clientes do Orçamento) ----------
+   Thiago: "deve haver um banco de dados onde eu possa registrar alguma particularidade de cada cliente" · "esse controle de cliente vip é
+   interno da vitaflow, não quero que os clientes saibam". Nó vitaflow_clientes_ficha/<cpf> — só o admin lê e grava (adm_ficha_ler /
+   adm_ficha_salvar). NADA daqui entra em resposta para cliente (saldo, Minha Conta, Athena). */
+var FICHA_RAIZ = 'vitaflow_clientes_ficha';
+function fichaTxt(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max); }
+function fichaNum(v) { if (v === '' || v == null) return ''; var n = parseInt(v, 10); return (isNaN(n) || n < 0) ? '' : Math.min(n, 99999); }
+function fichaLista(v, fn) { return (Array.isArray(v) ? v : []).slice(0, 60).map(fn).filter(function (x) { return x; }); }
+function fichaLimpar(f) {
+  f = (f && typeof f === 'object') ? f : {};
+  var c = (f.cont && typeof f.cont === 'object') ? f.cont : {};
+  return {
+    vip: f.vip === true,
+    obs: fichaTxt(f.obs, 4000),
+    alertas: fichaLista(f.alertas, function (a) { a = a || {}; var t = fichaTxt(a.t, 500); return t ? { t: t, forte: a.forte === true, forn: a.forn === true, em: fichaTxt(a.em, 10) } : null; }),
+    ocorrencias: fichaLista(f.ocorrencias, function (o) { o = o || {}; var t = fichaTxt(o.t, 500); return t ? { t: t, data: fichaTxt(o.data, 10), pedido: fichaTxt(o.pedido, 30) } : null; }),
+    reposicao: fichaLista(f.reposicao, function (r) { r = r || {}; var p = fichaTxt(r.produto, 200); return p ? { produto: p, em: fichaTxt(r.em, 10), feito: r.feito === true } : null; }),
+    cont: { compras: fichaNum(c.compras), extravios: fichaNum(c.extravios), seguro: fichaNum(c.seguro) },
+    cont_obs: fichaTxt(f.cont_obs, 1000)
+  };
+}
+async function acaoAdmFichaLer(b) {
+  var cpf = cpf11(b.cpf);
+  if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido' };
+  var f = await fbGet(FICHA_RAIZ + '/' + cpf);
+  var out = fichaLimpar(f);
+  return { ok: true, cpf: cpf, existe: !!f, ficha: out, atualizado: (f && Number(f.atualizado)) || 0 };
+}
+async function acaoAdmFichaSalvar(b, agora, uid) {
+  var cpf = cpf11(b.cpf);
+  if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido' };
+  var f = fichaLimpar(b.ficha);
+  f.atualizado = agora; f.por = String(uid || '').slice(0, 80);
+  var o = {}; o[cpf] = f;
+  await fbPatch(FICHA_RAIZ, o);
+  return { ok: true, cpf: cpf, ficha: fichaLimpar(f), atualizado: agora };
+}
 /* ---------- v5: crédito manual e baixa manual (admin) ---------- */
 function sufixo() { return crypto.randomBytes(2).toString('hex'); }   /* dois lançamentos no mesmo milissegundo não se sobrepõem */
 async function acaoAdmCredito(b, agora, uid) {
@@ -452,7 +489,7 @@ exports.handler = async function (event) {
     if (b.acao === 'saldo') return resp(200, await acaoSaldo(b, agora));
     if (b.acao === 'reservar') return resp(200, await acaoReservar(b, agora));
     if (b.acao === 'liberar') return resp(200, await acaoLiberar(b, agora));
-    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa') {
+    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar') {
       var uid = b.tokenPainel ? (function (e) { return e ? 'painel:' + e : null; })(await conferirPainel(b.tokenPainel, b.apikey)) : await conferirAdmin(b.idToken);   /* v3: painel único ou Firebase Auth */
       if (!uid) return resp(200, { ok: false, erro: 'nao_admin' });
       if (b.acao === 'adm_consultar') return resp(200, await acaoAdmConsultar(b, agora));
@@ -460,6 +497,8 @@ exports.handler = async function (event) {
       if (b.acao === 'adm_credito') return resp(200, await acaoAdmCredito(b, agora, uid));                    /* v5 */
       if (b.acao === 'adm_credito_cancelar') return resp(200, await acaoAdmCreditoCancelar(b, agora, uid));  /* v5 */
       if (b.acao === 'adm_baixa') return resp(200, await acaoAdmBaixa(b, agora, uid));                        /* v5 */
+      if (b.acao === 'adm_ficha_ler') return resp(200, await acaoAdmFichaLer(b));                              /* v6 */
+      if (b.acao === 'adm_ficha_salvar') return resp(200, await acaoAdmFichaSalvar(b, agora, uid));           /* v6 */
       return resp(200, await acaoAdmLiberar(b, agora));
     }
     return resp(400, { ok: false, erro: 'acao' });
