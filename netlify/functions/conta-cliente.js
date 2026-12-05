@@ -119,7 +119,7 @@ var crypto = require('crypto');
 var R = require('./rastreio-consulta.js').lib;
 var CB = require('./cashback.js').lib;   /* v12 */
 
-var VERSAO = 'v15';
+var VERSAO = 'v16';
 var FB_BASE = 'https://pricehub-f0236-default-rtdb.firebaseio.com';
 var RAIZ = 'vitaflow_contas';
 var GAS_URL = 'https://script.google.com/macros/s/AKfycbxFlaN0FXFbpcC8HZ80sxnq383m5d-xTaj5cg72VcCdnYx47N_qKkiELFN5KAPmm_nb/exec';
@@ -1107,6 +1107,56 @@ async function admDossie(cpfTxt, agora) {
   return { ok: true, cpf: cpf, nomes: Object.keys(nomes), emails: listaEmails, telefones: Object.keys(tels), pedidos: pedidos, protocolos: protocolos, avaliacoes: avaliacoes,
     cupons_atraso: cupons, sorteio: sorteio, contas: contas, cashback: cashback, colunas: U.filter(Boolean) };
 }
+/* ============================ v16 (05/12/2026): BASE DE CLIENTES pela PLANILHA (busca da aba Clientes / Orçamento) ============================
+   Thiago: "alguns clientes, mesmo com conta criada, não estão aparecendo na busca de cima". A busca do Orçamento lia só o cadastro do Painel
+   Administrativo (Firestore clients), que só ganha cliente novo quando alguém abre o Painel Admin (nada novo desde 19/11). Esta ação devolve
+   TODOS os clientes da planilha (espelho vitaflow_pedidos), 1 por CPF, com o dado mais recente. Só admin. Guardada 60 min em clientes_base
+   (o espelho inteiro é grande: não relê a cada abertura do Orçamento). Revendedor (V) e linha D não entram. */
+var BASE_VALE = 60 * 60000;
+function cpfDvOk(c) {
+  c = String(c || ''); if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false;
+  var s = 0, i, d; for (i = 0; i < 9; i++) s += +c[i] * (10 - i); d = (s * 10) % 11 % 10; if (d !== +c[9]) return false;
+  s = 0; for (i = 0; i < 10; i++) s += +c[i] * (11 - i); d = (s * 10) % 11 % 10; return d === +c[10];
+}
+function montarBaseClientes(hdr, todas, contas) {
+  var I = indices(hdr), por = {};
+  Object.keys(todas || {}).forEach(function (k) {
+    var l = todas[k]; if (!l || !l.length) return;
+    var ped = cel(l, I.ped); if (!ped || ped.indexOf(',') >= 0 || ehRevendedor(ped) || prefixo(ped) === 'D') return;
+    var c = cpf11(cel(l, I.cpf)); if (c.length === 10) c = '0' + c;
+    while (c.length < 11 && c.length >= 9) c = '0' + c;
+    if (c.length !== 11) return;
+    var nome = cel(l, I.nome); if (!nome) return;
+    var pago = !R.naoPagou(cel(l, I.status), cel(l, 12)), d = dataNum(cel(l, I.data));
+    var b = por[c] || (por[c] = { c: c, n: '', t: '', e: '', ci: '', uf: '', end: '', u: 0, q: 0, ok: cpfDvOk(c) ? 1 : 0 });
+    if (pago && prefixo(ped) !== 'R') b.q++;
+    if (d >= b.u) {
+      b.u = d; b.n = nomeBonito(nome);
+      var t = telDigitos(cel(l, I.tel)); if (t.length >= 10) b.t = t;
+      var e = normEmail(cel(l, I.email)); if (e.indexOf('@') > 0) b.e = e;
+      var ep = enderecoPartes(cel(l, I.end)); if (ep.cidade) { b.ci = ep.cidade; b.uf = ep.uf; }
+      if (cel(l, I.end)) b.end = cel(l, I.end).slice(0, 200);
+    } else {
+      if (!b.t) { var t2 = telDigitos(cel(l, I.tel)); if (t2.length >= 10) b.t = t2; }
+      if (!b.e) { var e2 = normEmail(cel(l, I.email)); if (e2.indexOf('@') > 0) b.e = e2; }
+    }
+  });
+  var lista = Object.keys(por).map(function (k) { var b = por[k]; if (b.e && contas[emailKey(b.e)]) b.s = 1; return b; });
+  return lista;
+}
+async function admClientesBase(agora, forcar) {
+  var cache = await fbGetOu(RAIZ + '/clientes_base');
+  if (!forcar && cache && cache.em && agora - cache.em < BASE_VALE && Array.isArray(cache.lista)) return { ok: true, em: cache.em, lista: cache.lista, cache: true };
+  var hdr = await lerHdr();
+  var ctrl = new AbortController(); var tm = setTimeout(function () { ctrl.abort(); }, 20000);
+  var todas = null;
+  try { var r = await fetch(fbUrl('vitaflow_pedidos'), { signal: ctrl.signal }); if (r.ok) todas = await r.json(); } catch (e) { todas = null; } finally { clearTimeout(tm); }
+  if (!todas) return cache && Array.isArray(cache.lista) ? { ok: true, em: cache.em, lista: cache.lista, cache: true, velho: true } : { ok: false, erro: 'planilha' };
+  var contas = (await fbGetOu(RAIZ + '/usuarios', 'shallow=true')) || {};
+  var lista = montarBaseClientes(hdr, todas, contas);
+  try { await fbPut(RAIZ + '/clientes_base', { em: agora, lista: lista }); } catch (e) {}
+  return { ok: true, em: agora, lista: lista, cache: false };
+}
 var PREVIA_VALE = 15 * 60000;
 async function admPreviaLink(uid, termo, agora) {
   termo = String(termo || '').trim();
@@ -1439,6 +1489,7 @@ exports.handler = async function (event) {
       }
       if (acao === 'adm_painel') return resp(await admPainel());
       if (acao === 'adm_dossie') return resp(await admDossie(d.cpf, agora));   /* v15 */
+      if (acao === 'adm_clientes_base') return resp(await admClientesBase(agora, d.forcar === true));   /* v16 */
       if (acao === 'adm_previa_link') return resp(await admPreviaLink(uid, d.termo, agora));   /* v9 */
     }
     return erro('acao', 'Ação desconhecida.');
@@ -1449,5 +1500,5 @@ exports.handler = async function (event) {
 };
 
 /* só pra teste local (node) */
-exports._t = { normEndereco: normEndereco, cadastroSalvo: cadastroSalvo, enderecoPartes: enderecoPartes, parseProdutos: parseProdutos, casarD: casarD, notaSeq: notaSeq, sorteioCiclo: sorteioCiclo, sorteioCicloPorN: sorteioCicloPorN,
+exports._t = { montarBaseClientes: montarBaseClientes, cpfDvOk: cpfDvOk, normEndereco: normEndereco, cadastroSalvo: cadastroSalvo, enderecoPartes: enderecoPartes, parseProdutos: parseProdutos, casarD: casarD, notaSeq: notaSeq, sorteioCiclo: sorteioCiclo, sorteioCicloPorN: sorteioCicloPorN,
   mascararEmail: mascararEmail, mascararCpf: mascararCpf, montarConta: montarConta, envioPublico: envioPublico, indices: indices, scrypt: scrypt };
