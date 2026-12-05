@@ -136,7 +136,7 @@ Regras:
 - Estado: sigla maiúscula (SP, RJ, etc.)
 - produtos: lista com nome, quantidade e preço unitário em reais (número)
 - frete_valor: número em reais
-- total: número em reais
+- total: número em reais. Se a conversa trouxer um orçamento com a linha "TOTAL" e, logo abaixo, linhas "Com seu cashback", "Com seu crédito VitaFlow" ou "Com seu cashback e seu crédito", o total é o valor da linha TOTAL (ANTES do cashback/crédito) — nunca o valor já com cashback ou crédito (o sistema abate o saldo depois, na hora de registrar)
 - pagamento: "PIX" ou "Cartão"
 - Campos não encontrados: string vazia ou 0
 Conversa:
