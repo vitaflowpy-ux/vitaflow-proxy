@@ -120,6 +120,10 @@ exports.handler = async function(event) {
   "telefone": "",
   "email": "",
   "endereco": "",
+  "rua": "",
+  "numero": "",
+  "complemento": "",
+  "bairro": "",
   "cep": "",
   "cidade": "",
   "estado": "",
@@ -130,6 +134,11 @@ exports.handler = async function(event) {
   "pagamento": ""
 }
 Regras:
+- endereco: o endereço COMPLETO como o cliente escreveu (rua, número, complemento e bairro juntos, separados por vírgula), sem cidade, estado e CEP
+- rua: só o logradouro (ex.: "Rua das Flores", "Avenida Brasil"), sem número
+- numero: só o número da casa/prédio (ex.: "120", "45A", "S/N")
+- complemento: apartamento, bloco, casa, fundos, sala, lote, quadra, edifício, condomínio, ponto de referência — tudo o que não é rua, número nem bairro
+- bairro: só o nome do bairro (ex.: "Centro", "Jardim Paulista", "Casa Verde"). O bairro NUNCA entra no complemento. Se o cliente escreveu "Bairro: X", o bairro é X. Se não der para saber qual é o bairro, deixe vazio — não invente
 - CPF: formato 000.000.000-00
 - Telefone: formato (DD) 9XXXX-XXXX
 - CEP: formato 00000-000
