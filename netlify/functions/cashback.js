@@ -303,7 +303,7 @@ async function acaoAdmConsultar(b, agora) {
   var cpf = cpf11(b.cpf);
   if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido' };
   var cr = (await fbGet(RAIZ + '/creditos/' + cpf)) || {};
-  var r = await resumoConta([cpf], agora);
+  var r = await resumoConta([cpf], agora, true);
   var nome = '', ult = 0;
   Object.keys(cr).forEach(function (k) { var c = cr[k] || {}; if (c.nome && (Number(c.em) || 0) >= ult) { ult = Number(c.em) || 0; nome = c.nome; } });
   r.ok = true; r.cpf = cpf; r.nome = nome;
@@ -410,7 +410,7 @@ async function acaoAdmLiberar(b, agora) {
 }
 
 /* Minha Conta (conta-cliente.js): resumo dos CPFs da conta — a conta já foi autenticada lá (sessão) */
-async function resumoConta(cpfs, agora) {
+async function resumoConta(cpfs, agora, admin) {   /* v5: 'admin' = quem pede é o Orçamento (o MOTIVO do crédito é anotação interna: nunca vai para a Minha Conta) */
   var cfg = await config();
   var out = { ativo: cfg.ativo, pct: cfg.pct, dias: cfg.dias, saldo: 0, credito_fixo: 0, lotes: [], historico: [] };   /* v5: + credito_fixo */
   var lidos = await Promise.all((cpfs || []).slice(0, 3).map(async function (c) {
@@ -425,7 +425,7 @@ async function resumoConta(cpfs, agora) {
     Object.keys(x.cr).forEach(function (k) {
       var c = x.cr[k] || {};
       var fx = c.tipo === 'credito' || ehFixo(c.expira);   /* v5: crédito manual — tipo continua 'ganho' para as telas antigas; 'manual' e 'motivo' para as novas */
-      out.historico.push({ tipo: 'ganho', manual: fx, motivo: fx ? String(c.motivo || '') : '', pedido: String(c.pedido || k), valor: Number(c.valor) || 0, ts: Number(c.em) || 0, data: ddmmaaaa(c.em),
+      out.historico.push({ tipo: 'ganho', manual: fx, motivo: (fx && admin) ? String(c.motivo || '') : '', pedido: String(c.pedido || k), valor: Number(c.valor) || 0, ts: Number(c.em) || 0, data: ddmmaaaa(c.em),
         validade: fx ? '' : ddmmaaaa(c.expira), situacao: c.cancelado ? 'cancelado' : ((Number(c.expira) || 0) <= agora ? 'vencido' : 'ativo') });
     });
     Object.keys(x.us).forEach(function (k) {
