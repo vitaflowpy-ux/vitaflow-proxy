@@ -1862,7 +1862,7 @@ function colarCasar(itens, peds, agora) {
   return out;
 }
 /* print → texto, pela IA (uma linha por código: CÓDIGO ; NOME ; CEP) */
-var COLAR_IA_MODELO = 'claude-haiku-4-5-20251001', COLAR_IMG_MAX = 5 * 1024 * 1024;
+var COLAR_IA_MODELO = 'claude-sonnet-4-6', COLAR_IMG_MAX = 5 * 1024 * 1024;   /* no teste de 05/12 o modelo menor comeu o último dígito de todos os AA do print */
 async function colarLerImagem(dataUrl) {
   var m = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+\/=]+)$/);
   if (!m) return { ok: false, erro: 'imagem em formato que não sei ler (use PNG ou JPG)' };
@@ -1870,7 +1870,9 @@ async function colarLerImagem(dataUrl) {
   if (!process.env.ANTHROPIC_API_KEY) return { ok: false, erro: 'IA sem chave no servidor (ANTHROPIC_API_KEY)' };
   var pedido = 'Esta imagem é um print com códigos de rastreio de encomendas (conversa de WhatsApp, etiqueta ou lista). ' +
     'Transcreva TODOS os códigos de rastreio que aparecem, um por linha, no formato:\nCODIGO ; NOME DO DESTINATARIO ; CEP\n' +
-    'Regras: copie o código exatamente, caractere por caractere (ex.: AA0109068088, 888031097549523, QB123456789BR). ' +
+    'Regras: copie o código exatamente, caractere por caractere, sem pular nenhum dígito. Confira o tamanho: código da Onlog = AA + 10 dígitos (12 caracteres, ex.: AA0109068088); ' +
+    'J&T = 15 dígitos começando com 888 (ex.: 888031097549523); Correios = 2 letras + 9 dígitos + 2 letras (ex.: QB123456789BR); Jadlog = 14 dígitos. ' +
+    'No WhatsApp parte do código pode estar em outra cor (link): é o mesmo código, junte tudo. ' +
     'Se o nome ou o CEP daquele código não aparecer, deixe o campo vazio. Quando o CEP aparece numa linha e o código na linha de baixo, eles são do mesmo envio. ' +
     'Não invente nada, não escreva explicação: só as linhas. Se não houver código nenhum, responda só: NENHUM';
   try {
@@ -1957,9 +1959,10 @@ async function acaoAdminV3(acao, d, uid, agora) {
   }
   if (acao === 'codigos_colar') {   /* v29: texto colado → proposta código × pedido. Não grava nada (quem grava é a codigos_aplicar). */
     var lidosC = colarLer(String(d.texto || '').slice(0, 30000));
-    if (!lidosC.length) return resp({ ok: true, itens: [], lidos: 0 });
+    var tortos = (String(d.texto || '').toUpperCase().match(/(^|[^A-Z0-9])AA\d{6,14}(?![A-Z0-9])/g) || []).filter(function (x) { return !/AA\d{10}$/.test(x); }).length;   /* AA com tamanho errado (leitura ruim do print) */
+    if (!lidosC.length) return resp({ ok: true, itens: [], lidos: 0, incompletos: tortos });
     var baseC = await lerBase(false);
-    return resp({ ok: true, lidos: lidosC.length, itens: colarCasar(lidosC, montarPedidos(baseC), agora) });
+    return resp({ ok: true, lidos: lidosC.length, incompletos: tortos, itens: colarCasar(lidosC, montarPedidos(baseC), agora) });
   }
   if (acao === 'codigos_ignorar') {   /* "esse código não é de pedido nosso" → não aparece mais */
     var c = limparCod(d.codigo);
