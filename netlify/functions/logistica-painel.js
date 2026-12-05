@@ -1,6 +1,8 @@
 'use strict';
 /* =============================================================================
-   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v29  ·  05/12/2026
+   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v30  ·  05/12/2026
+   v30 (05/12, print do Thiago: "Allan Gouveia Afons" da lista da J&T deu "sem pedido" com o VF-0112-M053 existindo): o Colar códigos
+        aceita nome CORTADO — a última palavra colada pode ser só o começo da palavra do nome do pedido (colarNomeBate).
    v29 (05/12, Thiago: "quero uma ferramenta onde eu apenas cole um print ou um texto e o sistema reconheça os códigos de rastreio e já
        coloque no devido lugar, esses códigos podem ser das transportadoras, assim como os códigos da onlog" · "pode ser no painel da
        logística" · "os códigos da claudia vêm com nome, porém os da respect às vezes vêm nome, às vezes vêm o cep"):
@@ -1810,7 +1812,14 @@ function colarNomeBate(a, b) {
   var ta = a.split(' ').filter(function (w) { return w.length > 1; }), tb = b.split(' ').filter(function (w) { return w.length > 1; });
   var menor = ta.length <= tb.length ? ta : tb, maior = ta.length <= tb.length ? tb : ta;
   if (menor.length < 2) return false;   /* um nome só ("MARIA") não identifica ninguém */
-  return menor[0] === maior[0] && menor.every(function (w) { return maior.indexOf(w) >= 0; });   /* mesmo primeiro nome + todas as palavras do mais curto */
+  if (menor[0] === maior[0] && menor.every(function (w) { return maior.indexOf(w) >= 0; })) return true;   /* mesmo primeiro nome + todas as palavras do mais curto */
+  /* v30 — nome CORTADO no print ("Allan Gouveia Afons…" da lista da J&T): `a` é o nome colado. As palavras inteiras têm de bater na ordem,
+     desde a primeira, e a ÚLTIMA pode ser só o começo (3 letras ou mais) da palavra seguinte do nome do pedido. */
+  if (ta.length < 2 || ta.length > tb.length) return false;
+  var ult = ta[ta.length - 1];
+  if (ult.length < 3) return false;
+  for (var i = 0; i < ta.length - 1; i++) if (ta[i] !== tb[i]) return false;
+  return tb[ta.length - 1].indexOf(ult) === 0;
 }
 /* casa os códigos lidos com os pedidos — só leitura; devolve a proposta para a tela */
 function colarCasar(itens, peds, agora) {
