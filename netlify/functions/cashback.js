@@ -1,6 +1,20 @@
 'use strict';
 /* =============================================================================
-   cashback.js — CASHBACK VITAFLOW  ·  v4  ·  28/11/2026
+   cashback.js — CASHBACK VITAFLOW  ·  v5  ·  05/12/2026
+   v5 (05/12, Thiago: "tem clientes que recebem produtos com algum problema e não querem troca, preferem ficar com crédito… outros que indicam
+       clientes… eu dou esse percentual em créditos… que ele possa usar de qualquer forma no site ou na athena mesmo com promoção, com cupom" ·
+       "crédito nunca vence. eu quero poder dar o crédito na mão para o cliente que eu quiser e além disso quero poder excluir o cashback
+       também, pois tem clientes que estão comprando com desconto do cashback no manual e às vezes esqueço de marcar e o cash continua"):
+       · CRÉDITO MANUAL = um crédito a mais no MESMO saldo do cashback (creditos/<cpf>/CRED_<ts>, tipo:'credito', expira em 01/01/2100 = não
+         vence). Por estar no mesmo saldo, já vale no carrinho, no atacado, na Athena e no Orçamento, junto com cupom e promoção, sem mudar
+         nenhum deles. O Apps Script não mexe nele (só cancela/reativa crédito cuja chave é um pedido da planilha) e não manda lembrete (não vence).
+         O cashback (que vence) é gasto ANTES do crédito (cbCalcular gasta primeiro o que vence primeiro).
+       · BAIXA MANUAL = um uso já 'usado' (usos/<cpf>/BAIXA_<ts>, canal:'manual'). Não é feito com cancelado:true no crédito porque o Apps Script
+         REATIVA de hora em hora o crédito de pedido pago. Sem valor = baixa só a parte de cashback (o crédito manual fica); com valor = até o saldo.
+       · Ações novas de ADMIN (mesmo login das outras): adm_credito {cpf, valor, motivo, email?, telefone?, nome?} · adm_credito_cancelar
+         {cpf, chave} · adm_baixa {cpf, valor?, motivo?}. As três devolvem o resumo novo do CPF (igual ao adm_consultar).
+       · Saídas: 'lotes' continua só com o que VENCE (as telas escrevem "vence em …"); o que não vence vem em 'credito_fixo' (centavos).
+         adm_consultar traz também 'manuais' (créditos dados à mão, com a chave para cancelar).
    v4 (28/11, Thiago: "os pedidos 'aguardando pagamento' ficam presos… o cashback fica preso e não aparece mais para o cliente nos outros que
        ele faz" → decisão dele: "se o cliente fizer outro pedido, o cashback preso no pedido não pago volta na hora para ele usar, e o pedido
        antigo… não pode mais ser pago"): a reserva de pedido NÃO PAGO com mais de 20 min (a mesma regra que a v1 já usava para soltar na
@@ -35,6 +49,8 @@
          só telefone (sem cpf) = Athena: o CPF sai do índice tel/ (o de maior saldo, se houver mais de um)
      { acao:'reservar', cpf, email | telefone, pedido, valor, canal, anterior? } → { ok, valor } (valor = o que foi reservado, ≤ saldo)
      { acao:'liberar', cpf, email | telefone, pedido }        → { ok }
+     v5 (admin): { acao:'adm_credito', cpf, valor, motivo, email?, telefone?, nome? } · { acao:'adm_credito_cancelar', cpf, chave } ·
+                 { acao:'adm_baixa', cpf, valor?, motivo? }  → resumo do CPF + o que foi feito
    O Apps Script troca 'reservado' por 'usado' quando o pedido é pago, ou por 'liberado' se não for pago em 73 h ou for cancelado.
    Variáveis de ambiente (já existem no vitaflow-proxy): FIREBASE_SECRET.
    ============================================================================= */
@@ -43,6 +59,8 @@ var VFDB = 'https://api.vitaflowoficial.com';   /* v3: banco novo (login do pain
 var FB_BASE = 'https://pricehub-f0236-default-rtdb.firebaseio.com';
 var RAIZ = 'vitaflow_cashback';
 var DIA = 86400000;
+var CRED_EXPIRA = 4102444800000;   /* v5: 01/01/2100 — "validade" do crédito manual (não vence) */
+var CRED_MAX = 2000000;            /* v5: teto de segurança por lançamento = R$ 20.000,00 (centavos) */
 var RESERVA_TROCA_MS = 20 * 60000;   /* reserva antiga do MESMO CPF, não paga, com mais de 20 min → liberada quando ele reserva de novo */
 var CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -156,9 +174,12 @@ function semReserva(usos, pedido) {
   return o;
 }
 
+/* v5: separa o que vence (cashback) do que não vence (crédito manual) */
+function ehFixo(expira) { return (Number(expira) || 0) >= CRED_EXPIRA; }
+function fixoDe(calc) { var t = 0; calc.lotes.forEach(function (l) { if (ehFixo(l.expira)) t += l.valor; }); return t; }
 function saida(calc) {
-  var lotes = calc.lotes.map(function (l) { return { valor: l.valor, expira: l.expira, validade: ddmmaaaa(l.expira) }; });
-  return { ok: true, saldo: calc.saldo, lotes: lotes, validade_proxima: lotes.length ? lotes[0].validade : '' };
+  var lotes = calc.lotes.filter(function (l) { return !ehFixo(l.expira); }).map(function (l) { return { valor: l.valor, expira: l.expira, validade: ddmmaaaa(l.expira) }; });
+  return { ok: true, saldo: calc.saldo, credito_fixo: fixoDe(calc), lotes: lotes, validade_proxima: lotes.length ? lotes[0].validade : '' };
 }
 
 /* Athena: sem CPF, acha pelo telefone (índice gravado pelo Apps Script junto com o crédito) */
@@ -286,6 +307,69 @@ async function acaoAdmConsultar(b, agora) {
   var nome = '', ult = 0;
   Object.keys(cr).forEach(function (k) { var c = cr[k] || {}; if (c.nome && (Number(c.em) || 0) >= ult) { ult = Number(c.em) || 0; nome = c.nome; } });
   r.ok = true; r.cpf = cpf; r.nome = nome;
+  r.manuais = Object.keys(cr).filter(function (k) { return cr[k] && cr[k].tipo === 'credito'; }).map(function (k) {   /* v5 */
+    var c = cr[k]; return { chave: k, valor: Number(c.valor) || 0, ts: Number(c.em) || 0, data: ddmmaaaa(c.em), motivo: String(c.motivo || ''), cancelado: !!c.cancelado };
+  }).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 20).map(function (m) { delete m.ts; return m; });
+  return r;
+}
+/* ---------- v5: crédito manual e baixa manual (admin) ---------- */
+function sufixo() { return crypto.randomBytes(2).toString('hex'); }   /* dois lançamentos no mesmo milissegundo não se sobrepõem */
+async function acaoAdmCredito(b, agora, uid) {
+  var cpf = cpf11(b.cpf);
+  if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido' };
+  var valor = Math.round(Number(b.valor) || 0);
+  if (valor <= 0 || valor > CRED_MAX) return { ok: false, erro: 'valor_invalido' };
+  var motivo = String(b.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!motivo) return { ok: false, erro: 'falta_motivo' };
+  var cr = (await fbGet(RAIZ + '/creditos/' + cpf)) || {};
+  /* e-mail/telefone: os informados; sem eles, os do crédito mais novo do CPF (é por eles que o cliente prova que o saldo é dele) */
+  var email = normEmail(b.email), tel = soDig(b.telefone), nome = String(b.nome || '').replace(/\s+/g, ' ').trim().slice(0, 80), ult = -1;
+  Object.keys(cr).forEach(function (k) {
+    var c = cr[k] || {}, em = Number(c.em) || 0;
+    if (em < ult) return;
+    if (c.email || c.tel || c.nome) { ult = em; if (!b.email && c.email) email = normEmail(c.email); if (!b.telefone && c.tel) tel = soDig(c.tel); if (!b.nome && c.nome) nome = String(c.nome); }
+  });
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, erro: 'email_invalido' };
+  if (tel && !telChave(tel)) return { ok: false, erro: 'telefone_invalido' };
+  if (!email && !tel) return { ok: false, erro: 'falta_contato' };
+  var k = 'CRED_' + agora + '_' + sufixo(), mud = {};
+  mud['creditos/' + cpf + '/' + k] = { pedido: 'crédito VitaFlow', tipo: 'credito', valor: valor, em: agora, expira: CRED_EXPIRA, email: email, tel: tel,
+    nome: nome, motivo: motivo, admin: String(uid || ''), criado: agora, cancelado: false };
+  var tk = telChave(tel);
+  if (tk) mud['tel/' + tk + '/' + cpf] = true;   /* a Athena acha o cliente pelo WhatsApp */
+  await fbPatch(RAIZ, mud);
+  var r = await acaoAdmConsultar({ cpf: cpf }, agora);
+  r.feito = { tipo: 'credito', chave: k, valor: valor };
+  return r;
+}
+async function acaoAdmCreditoCancelar(b, agora, uid) {
+  var cpf = cpf11(b.cpf), k = String(b.chave || '');
+  if (cpf.length !== 11 || !/^CRED_\d{10,16}_[a-z0-9]{4}$/.test(k)) return { ok: false, erro: 'dados_invalidos' };
+  var c = await fbGet(RAIZ + '/creditos/' + cpf + '/' + k);
+  if (!c || c.tipo !== 'credito') return { ok: false, erro: 'nao_encontrado' };
+  if (!c.cancelado) await fbPatch(RAIZ + '/creditos/' + cpf + '/' + k, { cancelado: true, cancelado_em: agora, cancelado_por: String(uid || '') });
+  var r = await acaoAdmConsultar({ cpf: cpf }, agora);
+  r.feito = { tipo: 'credito_cancelado', chave: k };
+  return r;
+}
+async function acaoAdmBaixa(b, agora, uid) {
+  var cpf = cpf11(b.cpf);
+  if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido' };
+  var cr = (await fbGet(RAIZ + '/creditos/' + cpf)) || {};
+  var usos = (await fbGet(RAIZ + '/usos/' + cpf)) || {};
+  var calc = cbCalcular(cr, semReservasPresas(usos, agora), agora);
+  var temValor = !(b.valor === undefined || b.valor === null || b.valor === '');
+  var pedir = temValor ? Math.round(Number(b.valor) || 0) : (calc.saldo - fixoDe(calc));   /* sem valor = só o cashback (o crédito manual fica) */
+  if (temValor && pedir <= 0) return { ok: false, erro: 'valor_invalido' };
+  var valor = Math.max(0, Math.min(pedir, calc.saldo));
+  var k = 'BAIXA_' + agora + '_' + sufixo();
+  if (valor > 0) {
+    var m = {};
+    m[k] = { pedido: 'venda manual', valor: valor, em: agora, status: 'usado', canal: 'manual', motivo: String(b.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 140), admin: String(uid || '') };
+    await fbPatch(RAIZ + '/usos/' + cpf, m);
+  }
+  var r = await acaoAdmConsultar({ cpf: cpf }, agora);
+  r.feito = { tipo: 'baixa', chave: valor > 0 ? k : '', valor: valor };
   return r;
 }
 async function acaoAdmReservar(b, agora, uid) {
@@ -328,7 +412,7 @@ async function acaoAdmLiberar(b, agora) {
 /* Minha Conta (conta-cliente.js): resumo dos CPFs da conta — a conta já foi autenticada lá (sessão) */
 async function resumoConta(cpfs, agora) {
   var cfg = await config();
-  var out = { ativo: cfg.ativo, pct: cfg.pct, dias: cfg.dias, saldo: 0, lotes: [], historico: [] };
+  var out = { ativo: cfg.ativo, pct: cfg.pct, dias: cfg.dias, saldo: 0, credito_fixo: 0, lotes: [], historico: [] };   /* v5: + credito_fixo */
   var lidos = await Promise.all((cpfs || []).slice(0, 3).map(async function (c) {
     try { return { cr: (await fbGet(RAIZ + '/creditos/' + c)) || {}, us: (await fbGet(RAIZ + '/usos/' + c)) || {} }; }
     catch (e) { return { cr: {}, us: {} }; }
@@ -336,16 +420,18 @@ async function resumoConta(cpfs, agora) {
   lidos.forEach(function (x) {
     var calc = cbCalcular(x.cr, semReservasPresas(x.us, agora), agora);   /* v4 */
     out.saldo += calc.saldo;
-    calc.lotes.forEach(function (l) { out.lotes.push({ valor: l.valor, expira: l.expira, validade: ddmmaaaa(l.expira) }); });
+    out.credito_fixo += fixoDe(calc);   /* v5: o que não vence não entra em 'lotes' (as telas escrevem "vence em …") */
+    calc.lotes.forEach(function (l) { if (!ehFixo(l.expira)) out.lotes.push({ valor: l.valor, expira: l.expira, validade: ddmmaaaa(l.expira) }); });
     Object.keys(x.cr).forEach(function (k) {
       var c = x.cr[k] || {};
-      out.historico.push({ tipo: 'ganho', pedido: String(c.pedido || k), valor: Number(c.valor) || 0, ts: Number(c.em) || 0, data: ddmmaaaa(c.em),
-        validade: ddmmaaaa(c.expira), situacao: c.cancelado ? 'cancelado' : ((Number(c.expira) || 0) <= agora ? 'vencido' : 'ativo') });
+      var fx = c.tipo === 'credito' || ehFixo(c.expira);   /* v5: crédito manual — tipo continua 'ganho' para as telas antigas; 'manual' e 'motivo' para as novas */
+      out.historico.push({ tipo: 'ganho', manual: fx, motivo: fx ? String(c.motivo || '') : '', pedido: String(c.pedido || k), valor: Number(c.valor) || 0, ts: Number(c.em) || 0, data: ddmmaaaa(c.em),
+        validade: fx ? '' : ddmmaaaa(c.expira), situacao: c.cancelado ? 'cancelado' : ((Number(c.expira) || 0) <= agora ? 'vencido' : 'ativo') });
     });
     Object.keys(x.us).forEach(function (k) {
       var u = x.us[k] || {};
       if (u.status !== 'usado') return;
-      out.historico.push({ tipo: 'uso', pedido: String(u.pedido || k), valor: Number(u.valor) || 0, ts: Number(u.em) || 0, data: ddmmaaaa(u.em) });
+      out.historico.push({ tipo: 'uso', manual: u.canal === 'manual', pedido: String(u.pedido || k), valor: Number(u.valor) || 0, ts: Number(u.em) || 0, data: ddmmaaaa(u.em) });
     });
   });
   out.lotes.sort(function (a, b) { return a.expira - b.expira; });
@@ -366,11 +452,14 @@ exports.handler = async function (event) {
     if (b.acao === 'saldo') return resp(200, await acaoSaldo(b, agora));
     if (b.acao === 'reservar') return resp(200, await acaoReservar(b, agora));
     if (b.acao === 'liberar') return resp(200, await acaoLiberar(b, agora));
-    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar') {
+    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa') {
       var uid = b.tokenPainel ? (function (e) { return e ? 'painel:' + e : null; })(await conferirPainel(b.tokenPainel, b.apikey)) : await conferirAdmin(b.idToken);   /* v3: painel único ou Firebase Auth */
       if (!uid) return resp(200, { ok: false, erro: 'nao_admin' });
       if (b.acao === 'adm_consultar') return resp(200, await acaoAdmConsultar(b, agora));
       if (b.acao === 'adm_reservar') return resp(200, await acaoAdmReservar(b, agora, uid));
+      if (b.acao === 'adm_credito') return resp(200, await acaoAdmCredito(b, agora, uid));                    /* v5 */
+      if (b.acao === 'adm_credito_cancelar') return resp(200, await acaoAdmCreditoCancelar(b, agora, uid));  /* v5 */
+      if (b.acao === 'adm_baixa') return resp(200, await acaoAdmBaixa(b, agora, uid));                        /* v5 */
       return resp(200, await acaoAdmLiberar(b, agora));
     }
     return resp(400, { ok: false, erro: 'acao' });
@@ -382,4 +471,4 @@ exports.handler = async function (event) {
 /* Athena (botconversa.js, mesmo site): chama direto, sem HTTP. Nunca lança erro. */
 async function libSaldo(b) { try { if (!segredo()) return { ok: false, saldo: 0 }; return await acaoSaldo(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib saldo: ' + e.message); return { ok: false, saldo: 0 }; } }
 async function libReservar(b) { try { if (!segredo()) return { ok: false, valor: 0 }; return await acaoReservar(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib reservar: ' + e.message); return { ok: false, valor: 0 }; } }
-exports.lib = { cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar };
+exports.lib = { cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar, CRED_EXPIRA: CRED_EXPIRA };

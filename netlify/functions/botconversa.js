@@ -1319,7 +1319,8 @@ function msgCashback(cb) {
   const como = `_A cada compra paga você ganha *${CASHBACK.pct}%* do valor dos produtos (frete não entra) de volta, válido por *${CASHBACK.dias} dias*. ` +
     `Você escolhe quando usar: no resumo do pedido aqui comigo (é só digitar *usar cashback*) ou no carrinho do site (com o mesmo CPF e e-mail das compras) — ou deixa acumulando. Vale junto com cupons e promoções._`;
   if (!cb || !(cb.saldo > 0)) return `💰 *Cashback VitaFlow*\n\nPor aqui não achei saldo de cashback no seu WhatsApp ainda.\n\n${como}\n\n_Se você comprou com outro número, o saldo aparece no site em vitaflowoficial.com/pages/minha-conta._`;
-  const lotes = (cb.lotes || []).slice(0, 5).map(l => `• R$ ${_cbBR(l.valor / 100)} — vence em ${l.validade}`).join('\n');
+  const lotes = (cb.lotes || []).slice(0, 5).map(l => `• R$ ${_cbBR(l.valor / 100)} — vence em ${l.validade}`)
+    .concat(cb.credito_fixo > 0 ? [`• R$ ${_cbBR(cb.credito_fixo / 100)} — crédito VitaFlow (não vence)`] : []).join('\n');   // cashback v5 (05/12): crédito dado pela VitaFlow entra no mesmo saldo e não vence
   return `💰 *Seu cashback: R$ ${_cbBR(cb.saldo / 100)}*\n\n${lotes}\n\nNo resumo do seu próximo pedido eu te mostro o saldo e você escolhe: *usar na hora* ou *acumular*. 😉\n\n${como}`;
 }
 
