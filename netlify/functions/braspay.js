@@ -279,6 +279,8 @@ async function confirmarNoGAS(dados, origem) {
     await telegram((dados._meio === 'usdt' ? '💰 USDT BRAS PAY recebido' : '💰 PIX BRAS PAY recebido') + '\n📦 Pedido: ' + pedido + '\n💵 ' + reais(valor) +
       (origem === 'consulta' ? '\n(confirmado pela consulta — o aviso da Bras Pay ainda não tinha chegado)' : '') +
       (origem === 'alternativo' ? '\n(Pix alternativo — QR fixo, reconhecido pelo valor)' : '') + (origem === 'telegram' ? '\n(Pix alternativo — confirmado por você no link)' : ''));
+    /* 05/12/2026 (Thiago: "caso ele compre pelo site ou athena essas informações cheguem para mim"): ficha interna do cliente, se houver. Nunca atrapalha a confirmação. */
+    try { var _txF = await require('./cashback.js').lib.fichaAvisoDoPedido(pedido); if (_txF) await telegram(_txF); } catch (eF) {}
   }
   return resultado;
 }

@@ -351,6 +351,32 @@ async function acaoAdmFichaSalvar(b, agora, uid) {
   await fbPatch(FICHA_RAIZ, o);
   return { ok: true, cpf: cpf, ficha: fichaLimpar(f), atualizado: agora };
 }
+/* v6: texto INTERNO (Telegram do Thiago) com a ficha do cliente de um pedido. '' quando o cliente não tem nada na ficha. Nunca lança erro. */
+function fichaTextoInterno(f, titulo) {
+  if (!f) return '';
+  var L = [];
+  if (f.vip) L.push('⭐ CLIENTE VIP');
+  f.alertas.forEach(function (a) { if (a.forte) L.push('⚠️ ' + a.t); });
+  f.alertas.forEach(function (a) { if (!a.forte) L.push('• ' + a.t); });
+  f.brindes.forEach(function (g) { if (!g.enviado) L.push('🎁 Brinde PENDENTE: ' + g.produto); });
+  if (f.ocorrencias.length) L.push('📌 ' + f.ocorrencias.length + ' ocorrência(s) — última: ' + f.ocorrencias[0].t);
+  if (f.obs) L.push('📝 ' + f.obs.slice(0, 300));
+  if (!L.length) return '';
+  return '📋 FICHA DO CLIENTE' + (titulo ? ' — ' + titulo : '') + '\n' + L.join('\n');
+}
+async function fichaAvisoDoPedido(pedido) {
+  try {
+    if (!segredo()) return '';
+    var k = chave(String(pedido || '').trim().toUpperCase()); if (!k) return '';
+    var lidos = await Promise.all([fbGet('vitaflow_pedidos/' + k), fbGet('vitaflow_pedidos_hdr')]);
+    var l = lidos[0], hdr = (lidos[1] || []).map(function (h) { return String(h || '').trim().toUpperCase(); });
+    if (!l || !l.length) return '';
+    var iC = hdr.indexOf('CPF'); if (iC < 0) iC = 3; var iN = hdr.indexOf('NOME'); if (iN < 0) iN = 1;
+    var cpf = cpf11(l[iC]); if (cpf.length !== 11) return '';
+    var f = await fbGet(FICHA_RAIZ + '/' + cpf); if (!f) return '';
+    return fichaTextoInterno(fichaLimpar(f), 'pedido ' + String(pedido).toUpperCase() + (l[iN] ? ' · ' + String(l[iN]).trim() : ''));
+  } catch (e) { return ''; }
+}
 /* v6: pendências de TODOS os clientes (brinde prometido e não enviado, aviso de reposição não feito) + lista de VIPs */
 async function acaoAdmFichaPendencias() {
   var tudo = (await fbGet(FICHA_RAIZ)) || {}, brindes = [], reposicao = [], vips = [];
@@ -361,6 +387,17 @@ async function acaoAdmFichaPendencias() {
     f.reposicao.forEach(function (r) { if (!r.feito) reposicao.push({ cpf: cpf, produto: r.produto, em: r.em }); });
   });
   return { ok: true, brindes: brindes, reposicao: reposicao, vips: vips, fichas: Object.keys(tudo).length };
+}
+/* v6: resumo de todas as fichas com conteúdo (o Compras mostra na hora da compra e oferece exportar os itens 🚚) */
+async function acaoAdmFichaResumos() {
+  var tudo = (await fbGet(FICHA_RAIZ)) || {}, out = {};
+  Object.keys(tudo).forEach(function (cpf) {
+    var f = fichaLimpar(tudo[cpf]);
+    var r = { vip: f.vip, forn: f.alertas.filter(function (a) { return a.forn; }).map(function (a) { return a.t; }), fortes: f.alertas.filter(function (a) { return a.forte; }).map(function (a) { return a.t; }),
+      outros: f.alertas.filter(function (a) { return !a.forte; }).map(function (a) { return a.t; }), brindes: f.brindes.filter(function (g) { return !g.enviado; }).map(function (g) { return g.produto; }), obs: f.obs.slice(0, 300) };
+    if (r.vip || r.forn.length || r.fortes.length || r.outros.length || r.brindes.length || r.obs) out[cpf] = r;
+  });
+  return { ok: true, fichas: out };
 }
 /* ---------- v5: crédito manual e baixa manual (admin) ---------- */
 function sufixo() { return crypto.randomBytes(2).toString('hex'); }   /* dois lançamentos no mesmo milissegundo não se sobrepõem */
@@ -502,7 +539,7 @@ exports.handler = async function (event) {
     if (b.acao === 'saldo') return resp(200, await acaoSaldo(b, agora));
     if (b.acao === 'reservar') return resp(200, await acaoReservar(b, agora));
     if (b.acao === 'liberar') return resp(200, await acaoLiberar(b, agora));
-    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar' || b.acao === 'adm_ficha_pendencias') {
+    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar' || b.acao === 'adm_ficha_pendencias' || b.acao === 'adm_ficha_resumos') {
       var uid = b.tokenPainel ? (function (e) { return e ? 'painel:' + e : null; })(await conferirPainel(b.tokenPainel, b.apikey)) : await conferirAdmin(b.idToken);   /* v3: painel único ou Firebase Auth */
       if (!uid) return resp(200, { ok: false, erro: 'nao_admin' });
       if (b.acao === 'adm_consultar') return resp(200, await acaoAdmConsultar(b, agora));
@@ -513,6 +550,7 @@ exports.handler = async function (event) {
       if (b.acao === 'adm_ficha_ler') return resp(200, await acaoAdmFichaLer(b));                              /* v6 */
       if (b.acao === 'adm_ficha_salvar') return resp(200, await acaoAdmFichaSalvar(b, agora, uid));           /* v6 */
       if (b.acao === 'adm_ficha_pendencias') return resp(200, await acaoAdmFichaPendencias());                /* v6 */
+      if (b.acao === 'adm_ficha_resumos') return resp(200, await acaoAdmFichaResumos());                      /* v6 */
       return resp(200, await acaoAdmLiberar(b, agora));
     }
     return resp(400, { ok: false, erro: 'acao' });
@@ -524,4 +562,4 @@ exports.handler = async function (event) {
 /* Athena (botconversa.js, mesmo site): chama direto, sem HTTP. Nunca lança erro. */
 async function libSaldo(b) { try { if (!segredo()) return { ok: false, saldo: 0 }; return await acaoSaldo(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib saldo: ' + e.message); return { ok: false, saldo: 0 }; } }
 async function libReservar(b) { try { if (!segredo()) return { ok: false, valor: 0 }; return await acaoReservar(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib reservar: ' + e.message); return { ok: false, valor: 0 }; } }
-exports.lib = { fichaLer: async function (cpf) { try { var c = cpf11(cpf); if (c.length !== 11 || !segredo()) return null; var f = await fbGet(FICHA_RAIZ + '/' + c); return f ? fichaLimpar(f) : null; } catch (e) { return null; } }, cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar, CRED_EXPIRA: CRED_EXPIRA };
+exports.lib = { fichaAvisoDoPedido: fichaAvisoDoPedido, fichaTextoInterno: fichaTextoInterno, fichaLer: async function (cpf) { try { var c = cpf11(cpf); if (c.length !== 11 || !segredo()) return null; var f = await fbGet(FICHA_RAIZ + '/' + c); return f ? fichaLimpar(f) : null; } catch (e) { return null; } }, cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar, CRED_EXPIRA: CRED_EXPIRA };

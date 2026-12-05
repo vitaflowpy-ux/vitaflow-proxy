@@ -1102,6 +1102,8 @@ async function abrirProtocolo(ctx, motivo, extra) {
   await fbPut(RAIZ + '/por_pedido/' + chaveFb(snap.pedido), k.chave);
   ctx.conv.estado = 'AGUARDANDO'; ctx.conv.protocolo = k.chave;
   ctx.protocoloNovo = true;
+  /* 05/12/2026 (Thiago: "qualquer reclamação deles na artemis… aviso diferenciado no telegram"): cliente com ficha (VIP / alerta) abriu protocolo. Nunca atrapalha o protocolo. */
+  try { var _txF = await require('./cashback.js').lib.fichaAvisoDoPedido(snap.pedido); if (_txF) await telegram('🚨 PROTOCOLO ' + k.id + ' (' + motivo + ') aberto por cliente com ficha\n' + _txF); } catch (eF) {}
 
   /* aviso: dentro do horário vai na hora pro WhatsApp da Ana; fora, entra na fila e sai na abertura */
   var aviso = textoAvisoAna(pr, cfg);
