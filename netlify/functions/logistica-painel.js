@@ -1,6 +1,17 @@
 'use strict';
 /* =============================================================================
-   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v28  ·  04/12/2026
+   logistica-painel.js — DADOS DO PAINEL DA LOGÍSTICA (VitaFlow)  ·  v29  ·  05/12/2026
+   v29 (05/12, Thiago: "quero uma ferramenta onde eu apenas cole um print ou um texto e o sistema reconheça os códigos de rastreio e já
+       coloque no devido lugar, esses códigos podem ser das transportadoras, assim como os códigos da onlog" · "pode ser no painel da
+       logística" · "os códigos da claudia vêm com nome, porém os da respect às vezes vêm nome, às vezes vêm o cep"):
+       · acao 'codigos_colar' {texto} → acha os códigos no texto (AA… da Onlog; J&T, Correios, Jadlog, Total, SPX, Loggi), pega o NOME e/ou o
+         CEP que vem na mesma linha — ou na(s) linha(s) de cima, como a Respect manda (CEP numa linha, AA na de baixo) — e casa com os pedidos
+         pagos dos últimos 60 dias que ainda NÃO têm aquele tipo de código. Devolve a proposta; NÃO grava nada.
+         AA da Onlog só casa com pedido/pacote da Respect, da Geovanna ou sem fornecedor, e vai para a coluna CODIGO_ONLOG.
+         'certo' = um pedido só bate (nome + CEP, só nome, ou só CEP); dois códigos para o mesmo pedido, vários pedidos ou nenhum = fica
+         para escolher na tela. Quem grava é a codigos_aplicar de sempre (Apps Script: nunca sobrescreve, recusa código repetido).
+       · acao 'codigos_colar_imagem' {imagem: dataURL} → lê o print com a IA (ANTHROPIC_API_KEY, a mesma do Compras) e devolve o TEXTO
+         (código ; nome ; CEP, uma linha por código). O painel mostra o texto lido e manda para a codigos_colar. Separada para caber no tempo.
    v28 (04/12, Thiago: "corrija o motivo disso ter acontecido" — pedido de 20/11 em que 3 produtos do Daniel ficaram como comprados no
      Compras mas NUNCA foram pedidos no site dele; o Daniel postou só os 2 itens de PJC do cliente (pedido só com item a R$ 0, "Brinde")
      e a rodada gravou o código desse pacote como se fosse o pacote dos produtos do Daniel — o sistema passou a dizer que tudo tinha ido):
@@ -1748,6 +1759,128 @@ async function acaoComTicket(acao, d, agora) {
   await fbReq('PUT', COD + '/entrada/' + fonte, { ts: agora, itens: itens });
   return resp({ ok: true, fonte: fonte, recebidos: itens.length });
 }
+/* ============================ v29: COLAR CÓDIGOS (texto ou print) ============================ */
+var COLAR_MAX = 80, COLAR_JANELA_DIAS = 60;
+var COLAR_RX = /(^|[^A-Z0-9])(AA\d{10}|888\d{12}|[A-Z]{2}\d{9}[A-Z]{2}|TX[A-Z0-9]{6,30}TX|BR\d{9,16}V|D\d[A-Z0-9]{8,30}BR|\d{14})(?![A-Z0-9])/gi;
+function colarEhOnlog(c) { return /^AA\d{10}$/.test(String(c || '')); }   /* = a regra do Apps Script (aplicar_codigos): AA + 10 dígitos */
+function colarNorm(s) { return R.semAcentoUp(String(s || '')).replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+/* nome e CEP soltos num pedaço de texto (sem os códigos): CEP = 00000-000 ou 8 dígitos; nome = o que sobra de letras (2+ letras) */
+function colarInfo(resto) {
+  var t = String(resto || '').replace(/\b\d{1,2}:\d{2}\b/g, ' ');   /* hora do WhatsApp */
+  var mc = t.match(/(^|\D)(\d{5})-?(\d{3})(?!\d)/), cep = mc ? mc[2] + mc[3] : '';
+  if (mc) t = t.replace(mc[0], ' ');
+  var nome = t.replace(/[^A-Za-zÀ-ÿ' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (nome.replace(/ /g, '').length < 3) nome = '';
+  return { nome: nome.slice(0, 80), cep: cep };
+}
+/* texto colado → [{ cod, tipo:'onlog'|'rastreio', transportadora, nome, cep }] — só leitura do texto */
+function colarLer(texto) {
+  var linhas = String(texto || '').replace(/\r/g, '').replace(/[‎‏‪-‮]/g, '').split('\n');
+  var out = [], visto = {}, solto = { nome: '', cep: '' };
+  for (var i = 0; i < linhas.length && out.length < COLAR_MAX; i++) {
+    var l = linhas[i].trim();
+    /* cabeçalho de mensagem copiada do WhatsApp: "[09:48, 24/11/2026] Fulano: " ou "24/11/2026 09:48 - Fulano: " — o remetente não é o cliente */
+    l = l.replace(/^\[[^\]]{4,40}\]\s*[^:]{1,60}:\s*/, '').replace(/^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*-\s*[^:]{1,60}:\s*/, '').trim();
+    if (!l) continue;
+    var cods = [], resto = l, m;
+    COLAR_RX.lastIndex = 0;
+    var up = l.toUpperCase();
+    while ((m = COLAR_RX.exec(up))) { cods.push(m[2]); if (m.index === COLAR_RX.lastIndex) COLAR_RX.lastIndex++; }
+    cods.forEach(function (c) { resto = resto.replace(new RegExp(c, 'i'), ' '); });
+    var info = colarInfo(resto);
+    if (!cods.length) {   /* linha sem código: guarda o nome/CEP para o código da linha de baixo (a Respect manda o CEP em cima do AA) */
+      if (info.cep) solto.cep = info.cep;
+      if (info.nome && info.nome.split(' ').length >= 2) solto.nome = info.nome;
+      continue;
+    }
+    if (!info.nome && !info.cep) info = { nome: solto.nome, cep: solto.cep };
+    solto = { nome: '', cep: '' };
+    cods.forEach(function (c) {
+      if (visto[c] || out.length >= COLAR_MAX) return; visto[c] = 1;
+      var on = colarEhOnlog(c);
+      out.push({ cod: c, tipo: on ? 'onlog' : 'rastreio', transportadora: on ? '' : transpPorFormato(c), nome: info.nome, cep: info.cep });
+    });
+  }
+  return out;
+}
+function colarNomeBate(a, b) {
+  a = colarNorm(a); b = colarNorm(b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  var ta = a.split(' ').filter(function (w) { return w.length > 1; }), tb = b.split(' ').filter(function (w) { return w.length > 1; });
+  var menor = ta.length <= tb.length ? ta : tb, maior = ta.length <= tb.length ? tb : ta;
+  if (menor.length < 2) return false;   /* um nome só ("MARIA") não identifica ninguém */
+  return menor[0] === maior[0] && menor.every(function (w) { return maior.indexOf(w) >= 0; });   /* mesmo primeiro nome + todas as palavras do mais curto */
+}
+/* casa os códigos lidos com os pedidos — só leitura; devolve a proposta para a tela */
+function colarCasar(itens, peds, agora) {
+  var ini = agora - COLAR_JANELA_DIAS * DIA;
+  var vivos = peds.filter(function (p) { return !p.naoPagou && String(p.pedido).indexOf(',') < 0 && !/CANCEL/.test(p.st || ''); });
+  function cand(p) { return { pedido: p.pedido, nome: p.nome, cep: p.cep, data: String(p.data || '').slice(0, 10), status: p.status, fornecedor: p.forn || 'Sem fornecedor', codigo_atual: p.cod || '', onlog_atual: p.onlog || '' }; }
+  var out = itens.map(function (it) {
+    var on = it.tipo === 'onlog';
+    var o = { cod: it.cod, tipo: it.tipo, transportadora: it.transportadora || '', nome: it.nome || '', cep: it.cep || '', situacao: '', como: '', pedido: '', candidatos: [], motivo: '' };
+    var ja = vivos.filter(function (p) { return on ? p.onlog === it.cod : p.cod === it.cod; })[0];
+    if (ja) { o.situacao = 'ja_gravado'; o.pedido = ja.pedido; o.candidatos = [cand(ja)]; o.motivo = 'este código já está no pedido ' + ja.pedido; return o; }
+    if (!it.nome && !it.cep) { o.situacao = 'sem_dado'; o.motivo = 'o texto não traz nome nem CEP para este código'; return o; }
+    var elig = vivos.filter(function (p) {
+      if (!p.tConf || p.tConf < ini || p.final) return false;
+      if (on) return !p.onlog && (!p.fams.length || p.fams.indexOf('RESPECT') >= 0 || p.fams.indexOf('GEOVANNA') >= 0);
+      return !p.cod;
+    });
+    var pn = it.nome ? elig.filter(function (p) { return colarNomeBate(it.nome, p.nome); }) : [];
+    var pc = it.cep ? elig.filter(function (p) { return p.cep === it.cep; }) : [];
+    var ambos = pn.filter(function (p) { return pc.indexOf(p) >= 0; }), cs, como;
+    if (it.nome && it.cep) {
+      if (ambos.length) { cs = ambos; como = 'nome + CEP'; }
+      else if (pn.length) { cs = pn; como = 'nome (o CEP do pedido é outro)'; }
+      else { cs = pc; como = 'só o CEP (o nome não bateu)'; }
+    } else if (it.nome) { cs = pn; como = 'nome'; }
+    else { cs = pc; como = 'CEP'; }
+    o.candidatos = cs.slice(0, 8).map(cand); o.como = cs.length ? como : '';
+    if (cs.length === 1 && como !== 'só o CEP (o nome não bateu)') { o.situacao = 'certo'; o.pedido = cs[0].pedido; }
+    else if (cs.length) { o.situacao = 'escolher'; o.motivo = cs.length > 1 ? cs.length + ' pedidos batem' : 'bateu só pelo CEP, com outro nome'; }
+    else {
+      o.situacao = 'sem_pedido';
+      var tem = vivos.filter(function (p) { return p.tConf >= ini && ((it.nome && colarNomeBate(it.nome, p.nome)) || (it.cep && p.cep === it.cep)); });   /* existe, mas já tem código */
+      o.candidatos = tem.slice(0, 5).map(cand);
+      o.motivo = tem.length ? 'o pedido desse cliente já tem ' + (on ? 'AA da Onlog' : 'código') : 'nenhum pedido pago sem código com esse ' + (it.nome ? 'nome' : 'CEP') + (on ? ' (Respect)' : '');
+    }
+    return o;
+  });
+  /* dois códigos do mesmo tipo "certos" para o MESMO pedido → os dois ficam para escolher */
+  var conta = {};
+  out.forEach(function (o) { if (o.situacao === 'certo') { var k = o.tipo + '|' + o.pedido; conta[k] = (conta[k] || 0) + 1; } });
+  out.forEach(function (o) { if (o.situacao === 'certo' && conta[o.tipo + '|' + o.pedido] > 1) { o.situacao = 'escolher'; o.motivo = 'dois códigos colados batem com o mesmo pedido (' + o.pedido + ')'; o.pedido = ''; } });
+  return out;
+}
+/* print → texto, pela IA (uma linha por código: CÓDIGO ; NOME ; CEP) */
+var COLAR_IA_MODELO = 'claude-haiku-4-5-20251001', COLAR_IMG_MAX = 5 * 1024 * 1024;
+async function colarLerImagem(dataUrl) {
+  var m = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+\/=]+)$/);
+  if (!m) return { ok: false, erro: 'imagem em formato que não sei ler (use PNG ou JPG)' };
+  if (m[2].length > COLAR_IMG_MAX) return { ok: false, erro: 'imagem grande demais (máximo ~3,5 MB)' };
+  if (!process.env.ANTHROPIC_API_KEY) return { ok: false, erro: 'IA sem chave no servidor (ANTHROPIC_API_KEY)' };
+  var pedido = 'Esta imagem é um print com códigos de rastreio de encomendas (conversa de WhatsApp, etiqueta ou lista). ' +
+    'Transcreva TODOS os códigos de rastreio que aparecem, um por linha, no formato:\nCODIGO ; NOME DO DESTINATARIO ; CEP\n' +
+    'Regras: copie o código exatamente, caractere por caractere (ex.: AA0109068088, 888031097549523, QB123456789BR). ' +
+    'Se o nome ou o CEP daquele código não aparecer, deixe o campo vazio. Quando o CEP aparece numa linha e o código na linha de baixo, eles são do mesmo envio. ' +
+    'Não invente nada, não escreva explicação: só as linhas. Se não houver código nenhum, responda só: NENHUM';
+  try {
+    var ctrl = new AbortController(); var t = setTimeout(function () { ctrl.abort(); }, 20000);
+    var r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: COLAR_IA_MODELO, max_tokens: 2000, messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } }, { type: 'text', text: pedido }] }] }) });
+    clearTimeout(t);
+    var j = null; try { j = JSON.parse(await r.text()); } catch (e) { j = null; }
+    if (!r.ok || !j || !Array.isArray(j.content)) return { ok: false, erro: 'a IA não leu a imagem (' + r.status + ')' };
+    var txtIA = j.content.filter(function (b) { return b && b.type === 'text'; }).map(function (b) { return b.text; }).join('\n').trim();
+    if (!txtIA || /^NENHUM\b/i.test(txtIA)) return { ok: true, texto: '' };
+    return { ok: true, texto: txtIA.slice(0, 8000) };
+  } catch (e) { return { ok: false, erro: 'IA: ' + (e && e.message || e) }; }
+}
+
 async function acaoAdminV3(acao, d, uid, agora) {
   if (acao === 'codigos_ticket') return resp({ ok: true, ticket: await novoTicket(uid, agora), vale_min: TICKET_VALE_MS / 60000 });
   if (acao === 'codigos_pendentes') {
@@ -1809,6 +1942,17 @@ async function acaoAdminV3(acao, d, uid, agora) {
       await fbReq('PUT', COD + '/ultima', ult);
     }
     return resp({ ok: true, resultado: regs });
+  }
+  if (acao === 'codigos_colar_imagem') {   /* v29: print → texto (IA). Não grava nada. */
+    var li = await colarLerImagem(d.imagem);
+    if (!li.ok) return resp({ ok: false, erro: li.erro });
+    return resp({ ok: true, texto: li.texto });
+  }
+  if (acao === 'codigos_colar') {   /* v29: texto colado → proposta código × pedido. Não grava nada (quem grava é a codigos_aplicar). */
+    var lidosC = colarLer(String(d.texto || '').slice(0, 30000));
+    if (!lidosC.length) return resp({ ok: true, itens: [], lidos: 0 });
+    var baseC = await lerBase(false);
+    return resp({ ok: true, lidos: lidosC.length, itens: colarCasar(lidosC, montarPedidos(baseC), agora) });
   }
   if (acao === 'codigos_ignorar') {   /* "esse código não é de pedido nosso" → não aparece mais */
     var c = limparCod(d.codigo);
@@ -2710,4 +2854,5 @@ exports.lib = { duplicadosLista: duplicadosLista, duplicadosAbertos: duplicadosA
   calcularPostagens: calcularPostagens, decidirPostagem: decidirPostagem, montarEmailPostagem: montarEmailPostagem, frasesAviso: frasesAviso /* v6 */,
   /* v9 */ onlogSituacao: onlogSituacao, objetosOnlog: objetosOnlog, onlogRegistro: onlogRegistro, onlogMontar: onlogMontar, onlogAlertas: onlogAlertas,
   onlogStatusProcessar: onlogStatusProcessar, coletorOnlog: coletorOnlog, /* v10 */ avisoOnlog: avisoOnlog, textoAvisosOnlog: textoAvisosOnlog,
+  /* v29 */ colarLer: colarLer, colarCasar: colarCasar, colarNomeBate: colarNomeBate, colarInfo: colarInfo,
   /* v28 */ danielProprios: danielProprios, conferirDanielSite: conferirDanielSite, textoDanielSemPedido: textoDanielSemPedido, coletorDaniel: coletorDaniel };
