@@ -1,6 +1,6 @@
 'use strict';
 /* =============================================================================
-   cashback.js — CASHBACK VITAFLOW  ·  v6  ·  05/12/2026 (v6 = v5 + ficha interna do cliente: adm_ficha_ler / adm_ficha_salvar)
+   cashback.js — CASHBACK VITAFLOW  ·  v7  ·  05/12/2026 (v6 = v5 + ficha interna do cliente: adm_ficha_ler / adm_ficha_salvar · v7 = + adm_mover_cpf)
    v5 (05/12, Thiago: "tem clientes que recebem produtos com algum problema e não querem troca, preferem ficar com crédito… outros que indicam
        clientes… eu dou esse percentual em créditos… que ele possa usar de qualquer forma no site ou na athena mesmo com promoção, com cupom" ·
        "crédito nunca vence. eu quero poder dar o crédito na mão para o cliente que eu quiser e além disso quero poder excluir o cashback
@@ -399,6 +399,31 @@ async function acaoAdmFichaResumos() {
   });
   return { ok: true, fichas: out };
 }
+/* v7 (05/12/2026, Thiago: "faça essa limpeza completa no banco de dados e deixe perfeito"): CPF digitado errado num pedido → o cashback daquele
+   pedido ficou no CPF errado. adm_mover_cpf {de, para, testar} leva TODOS os créditos e usos de 'de' para 'para' (mesmas chaves; chave repetida
+   ganha sufixo _m) e acerta o índice de telefone. testar:true só conta, não grava. 'para' tem que ser CPF válido. */
+function cpfDv(c) { c = String(c || ''); if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; var s = 0, i, d; for (i = 0; i < 9; i++) s += +c[i] * (10 - i); d = (s * 10) % 11 % 10; if (d !== +c[9]) return false; s = 0; for (i = 0; i < 10; i++) s += +c[i] * (11 - i); d = (s * 10) % 11 % 10; return d === +c[10]; }
+async function acaoAdmMoverCpf(b, agora, uid) {
+  var de = cpf11(b.de), para = cpf11(b.para);
+  if (de.length !== 11 || para.length !== 11 || de === para) return { ok: false, erro: 'cpf_invalido' };
+  if (!cpfDv(para)) return { ok: false, erro: 'para_invalido' };
+  var lidos = await Promise.all([fbGet(RAIZ + '/creditos/' + de), fbGet(RAIZ + '/usos/' + de), fbGet(RAIZ + '/creditos/' + para), fbGet(RAIZ + '/usos/' + para)]);
+  var crDe = lidos[0] || {}, usDe = lidos[1] || {}, crPara = lidos[2] || {}, usPara = lidos[3] || {};
+  var nCr = Object.keys(crDe).length, nUs = Object.keys(usDe).length;
+  if (b.testar === true || (!nCr && !nUs)) return { ok: true, de: de, para: para, creditos: nCr, usos: nUs, movido: false };
+  var novoCr = {}, novoUs = {}, tels = {};
+  Object.keys(crDe).forEach(function (k) { var kk = crPara[k] ? k + '_m' : k; var c = crDe[k] || {}; c.movido_de = de; c.movido_em = agora; novoCr[kk] = c; var t = telChave(c.tel); if (t) tels[t] = 1; });
+  Object.keys(usDe).forEach(function (k) { var kk = usPara[k] ? k + '_m' : k; var u = usDe[k] || {}; u.movido_de = de; novoUs[kk] = u; });
+  if (nCr) await fbPatch(RAIZ + '/creditos/' + para, novoCr);
+  if (nUs) await fbPatch(RAIZ + '/usos/' + para, novoUs);
+  var apaga = {}; apaga[de] = null;
+  await fbPatch(RAIZ + '/creditos', apaga);
+  await fbPatch(RAIZ + '/usos', apaga);
+  var ks = Object.keys(tels);
+  for (var i = 0; i < ks.length; i++) { var o = {}; o[de] = null; o[para] = true; try { await fbPatch(RAIZ + '/tel/' + ks[i], o); } catch (e) {} }
+  try { await fbPatch(RAIZ + '/log_mover/' + agora + '_' + sufixo(), { de: de, para: para, creditos: nCr, usos: nUs, por: String(uid || '').slice(0, 80), em: agora }); } catch (e) {}
+  return { ok: true, de: de, para: para, creditos: nCr, usos: nUs, movido: true };
+}
 /* ---------- v5: crédito manual e baixa manual (admin) ---------- */
 function sufixo() { return crypto.randomBytes(2).toString('hex'); }   /* dois lançamentos no mesmo milissegundo não se sobrepõem */
 async function acaoAdmCredito(b, agora, uid) {
@@ -539,7 +564,7 @@ exports.handler = async function (event) {
     if (b.acao === 'saldo') return resp(200, await acaoSaldo(b, agora));
     if (b.acao === 'reservar') return resp(200, await acaoReservar(b, agora));
     if (b.acao === 'liberar') return resp(200, await acaoLiberar(b, agora));
-    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar' || b.acao === 'adm_ficha_pendencias' || b.acao === 'adm_ficha_resumos') {
+    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar' || b.acao === 'adm_ficha_pendencias' || b.acao === 'adm_ficha_resumos' || b.acao === 'adm_mover_cpf') {
       var uid = b.tokenPainel ? (function (e) { return e ? 'painel:' + e : null; })(await conferirPainel(b.tokenPainel, b.apikey)) : await conferirAdmin(b.idToken);   /* v3: painel único ou Firebase Auth */
       if (!uid) return resp(200, { ok: false, erro: 'nao_admin' });
       if (b.acao === 'adm_consultar') return resp(200, await acaoAdmConsultar(b, agora));
@@ -551,6 +576,7 @@ exports.handler = async function (event) {
       if (b.acao === 'adm_ficha_salvar') return resp(200, await acaoAdmFichaSalvar(b, agora, uid));           /* v6 */
       if (b.acao === 'adm_ficha_pendencias') return resp(200, await acaoAdmFichaPendencias());                /* v6 */
       if (b.acao === 'adm_ficha_resumos') return resp(200, await acaoAdmFichaResumos());                      /* v6 */
+      if (b.acao === 'adm_mover_cpf') return resp(200, await acaoAdmMoverCpf(b, agora, uid));                  /* v7 */
       return resp(200, await acaoAdmLiberar(b, agora));
     }
     return resp(400, { ok: false, erro: 'acao' });
