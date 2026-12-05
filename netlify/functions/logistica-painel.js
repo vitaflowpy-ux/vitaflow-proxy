@@ -1823,10 +1823,11 @@ function colarCasar(itens, peds, agora) {
     var ja = vivos.filter(function (p) { return on ? p.onlog === it.cod : p.cod === it.cod; })[0];
     if (ja) { o.situacao = 'ja_gravado'; o.pedido = ja.pedido; o.candidatos = [cand(ja)]; o.motivo = 'este código já está no pedido ' + ja.pedido; return o; }
     if (!it.nome && !it.cep) { o.situacao = 'sem_dado'; o.motivo = 'o texto não traz nome nem CEP para este código'; return o; }
+    function daOnlog(p) { return !p.fams.length || p.fams.indexOf('RESPECT') >= 0 || p.fams.indexOf('GEOVANNA') >= 0; }
+    /* só pedido que ainda ESPERA código: na janela, não entregue, sem código de transportadora (e, para o AA, sem AA e da Respect/Geovanna) */
     var elig = vivos.filter(function (p) {
-      if (!p.tConf || p.tConf < ini || p.final) return false;
-      if (on) return !p.onlog && (!p.fams.length || p.fams.indexOf('RESPECT') >= 0 || p.fams.indexOf('GEOVANNA') >= 0);
-      return !p.cod;
+      if (!p.tConf || p.tConf < ini || p.final || /ENTREGUE/.test(p.st || '') || p.cod) return false;
+      return on ? (!p.onlog && daOnlog(p)) : true;
     });
     var pn = it.nome ? elig.filter(function (p) { return colarNomeBate(it.nome, p.nome); }) : [];
     var pc = it.cep ? elig.filter(function (p) { return p.cep === it.cep; }) : [];
@@ -1838,7 +1839,13 @@ function colarCasar(itens, peds, agora) {
     } else if (it.nome) { cs = pn; como = 'nome'; }
     else { cs = pc; como = 'CEP'; }
     o.candidatos = cs.slice(0, 8).map(cand); o.como = cs.length ? como : '';
-    if (cs.length === 1 && como !== 'só o CEP (o nome não bateu)') { o.situacao = 'certo'; o.pedido = cs[0].pedido; }
+    /* AA: o mesmo cliente tem pedido ANTERIOR da Respect que recebeu código de transportadora mas nunca teve AA gravado? Então este AA pode
+       ser daquele envio antigo, e não do pedido que está esperando → não grava sozinho. */
+    var antes = (on && cs.length === 1) ? vivos.filter(function (p) {
+      return p !== cs[0] && p.tConf >= ini && p.tConf < cs[0].tConf && p.cod && !p.onlog && daOnlog(p) && ((it.nome && colarNomeBate(it.nome, p.nome)) || (it.cep && p.cep === it.cep));
+    }) : [];
+    if (cs.length === 1 && antes.length) { o.situacao = 'escolher'; o.motivo = 'o cliente tem pedido anterior (' + antes[0].pedido + ') que ficou sem AA: confira se este código não é daquele envio'; }
+    else if (cs.length === 1 && como !== 'só o CEP (o nome não bateu)') { o.situacao = 'certo'; o.pedido = cs[0].pedido; }
     else if (cs.length) { o.situacao = 'escolher'; o.motivo = cs.length > 1 ? cs.length + ' pedidos batem' : 'bateu só pelo CEP, com outro nome'; }
     else {
       o.situacao = 'sem_pedido';
