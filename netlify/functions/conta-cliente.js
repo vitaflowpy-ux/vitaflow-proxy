@@ -119,7 +119,7 @@ var crypto = require('crypto');
 var R = require('./rastreio-consulta.js').lib;
 var CB = require('./cashback.js').lib;   /* v12 */
 
-var VERSAO = 'v12';
+var VERSAO = 'v15';
 var FB_BASE = 'https://pricehub-f0236-default-rtdb.firebaseio.com';
 var RAIZ = 'vitaflow_contas';
 var GAS_URL = 'https://script.google.com/macros/s/AKfycbxFlaN0FXFbpcC8HZ80sxnq383m5d-xTaj5cg72VcCdnYx47N_qKkiELFN5KAPmm_nb/exec';
@@ -1021,6 +1021,92 @@ async function conferirAdmin(token) {
     return (await r.json()) === true ? uid : null;
   } catch (e) { return null; }
 }
+/* ============================ v15 (05/12/2026): DOSSIÊ INTERNO do cliente (aba Clientes do Orçamento) ============================
+   Thiago: "o dossiê… é sobre TODAS AS INFORMAÇÕES POSSÍVEIS DO HISTÓRICO DO CLIENTE NA VITAFLOW… o que for possível ser automático quero
+   que seja". adm_dossie {idToken, cpf} — SÓ ADMIN, só leitura. Junta, pelo CPF: todas as linhas da planilha (todas as colunas preenchidas),
+   protocolos da logística, avaliações do atendimento, cupons de atraso, sorteio antigo, conta do site e "como conheceu".
+   É interno: traz fornecedor, custo e observação — NUNCA usar numa resposta para cliente. */
+function dossieMarcas(status) {
+  var s = up(status), m = [];
+  if (s.indexOf('EXTRAVI') >= 0) m.push('extraviado');
+  if (s.indexOf('REENVI') >= 0) m.push('reenviado');
+  if (s.indexOf('APREEN') >= 0 || s.indexOf('RETID') >= 0) m.push('apreendido');
+  if (s.indexOf('DEVOLV') >= 0 || s.indexOf('DEVOLU') >= 0) m.push('devolvido');
+  if (s.indexOf('CANCELAD') >= 0) m.push('cancelado');
+  if (s.indexOf('REEMBOLS') >= 0 || s.indexOf('ESTORN') >= 0) m.push('reembolsado');
+  return m;
+}
+async function admDossie(cpfTxt, agora) {
+  var cpf = cpf11(cpfTxt);
+  if (cpf.length !== 11) return { ok: false, erro: 'cpf_invalido', msg: 'CPF inválido.' };
+  var hdr = await lerHdr(), I = indices(hdr), U = I._hdr;
+  var linhas = await linhasDoIndice('vitaflow_idx_cpf', cpf);
+  var emails = {}, tels = {}, nomes = {}, pedidos = [];
+  Object.keys(linhas).forEach(function (k) {
+    var l = linhas[k];
+    if (cpf11(cel(l, I.cpf)) !== cpf) return;
+    var ped = cel(l, I.ped); if (!ped) return;
+    var campos = {};
+    U.forEach(function (h, i) { var v = cel(l, i); if (h && v) campos[h] = v.slice(0, 700); });
+    var st = cel(l, I.status), pf = ped.indexOf(',') >= 0 ? '' : prefixo(ped);
+    var e = normEmail(cel(l, I.email)); if (e) emails[e] = 1;
+    var t = telDigitos(cel(l, I.tel)); if (t.length >= 10) tels[t] = 1;
+    var n = cel(l, I.nome); if (n) nomes[nomeBonito(n)] = 1;
+    pedidos.push({ pedido: ped, data: cel(l, I.data).slice(0, 10), status: st, valor: parseValor(cel(l, I.valor)), pago: !R.naoPagou(st, cel(l, 12)),
+      tipo: pf, reenvio: pf === 'R', envio_extra: pf === 'D', revendedor: ehRevendedor(ped), original: cel(l, I.pai), marcas: dossieMarcas(st),
+      produtos: cel(l, I.prod).slice(0, 700), pagamento: cel(l, I.metodo), transportadora: cel(l, I.transp), rastreio: cel(l, I.rast),
+      campos: campos, _d: dataNum(cel(l, I.data)) });
+  });
+  pedidos.sort(function (a, b) { return b._d - a._d; });
+  var nums = {}; pedidos.forEach(function (p) { nums[p.pedido.toUpperCase()] = 1; });
+  var listaEmails = Object.keys(emails);
+  var lidos = await Promise.all([
+    fbGetOu('vitaflow_sync/logistica/protocolos'),
+    fbGetOu(RAIZ + '/avaliacoes'),
+    Promise.all(listaEmails.slice(0, 5).map(function (e) { return fbGetOu(RAIZ + '/usuarios/' + emailKey(e)); })),
+    Promise.all(pedidos.slice(0, 60).map(function (p) { return fbGetOu(LOG_CUPONS + '/' + R.histKey(p.pedido)); })),
+    fbGetOu('vitaflow_sorteio', 'shallow=true')
+  ]);
+  var protocolos = [];
+  var prs = lidos[0] || {};
+  Object.keys(prs).forEach(function (k) {
+    var p = prs[k] || {}; var tp = telDigitos((p.cliente || {}).telefone);
+    if (!nums[String(p.pedido || '').toUpperCase()] && !(tp.length >= 10 && tels[tp])) return;
+    protocolos.push({ id: String(p.id || k), pedido: String(p.pedido || ''), motivo: String(p.motivo || ''), detalhe: String(p.detalhe || '').slice(0, 500),
+      texto_cliente: String(p.texto_cliente || '').slice(0, 500), status: String(p.status || ''), data: p.criado ? ddmmaaaa(p.criado) : '', _t: Number(p.criado) || 0 });
+  });
+  protocolos.sort(function (a, b) { return b._t - a._t; }); protocolos.forEach(function (p) { delete p._t; });
+  var avaliacoes = [];
+  var avs = lidos[1] || {};
+  Object.keys(avs).forEach(function (k) {
+    var a = avs[k] || {}; var peds = [].concat(a.pedidos || []).map(function (x) { return String(x).toUpperCase(); });
+    if (!emails[normEmail(a.email)] && !peds.some(function (x) { return nums[x]; })) return;
+    avaliacoes.push({ nota: Number(a.nota) || 0, marcadores: a.marcadores || [], comentario: String(a.comentario || '').slice(0, 600), pedidos: a.pedidos || [], data: a.em ? ddmmaaaa(a.em) : '' });
+  });
+  var contas = [];
+  (lidos[2] || []).forEach(function (u, j) {
+    if (!u) return;
+    contas.push({ email: listaEmails[j], tem_senha: !!u.hash, criada: u.criado ? ddmmaaaa(u.criado) : '', ultimo_acesso: u.ultimo_acesso ? ddmmaaaa(u.ultimo_acesso) : '',
+      como_conheceu: (u.como && u.como.opcao) ? String(u.como.opcao) + (u.como.outro ? ' — ' + String(u.como.outro).slice(0, 80) : '') : '' });
+  });
+  var cupons = [];
+  (lidos[3] || []).forEach(function (g, j) { if (g && typeof g === 'object' && g.codigo) cupons.push({ codigo: String(g.codigo), pct: Number(g.pct) || 0, pedido: pedidos[j].pedido, motivo: 'atraso', validade: g.expira ? ddmmaaaa(g.expira) : '' }); });
+  var sorteio = [];
+  var ciclos = Object.keys(lidos[4] || {}).sort();
+  var partes = await Promise.all(ciclos.slice(-12).map(function (c) { return Promise.all([fbGetOu('vitaflow_sorteio/' + c + '/participantes/' + cpf), fbGetOu('vitaflow_sorteio/' + c + '/info')]); }));
+  ciclos.slice(-12).forEach(function (c, j) {
+    var p = partes[j][0], info = partes[j][1];
+    var noResultado = !!info && new RegExp('(^|\\D)' + cpf + '(\\D|$)').test(JSON.stringify(info).replace(/(\d)[.\-](?=\d)/g, '$1'));
+    if (!p && !noResultado) return;
+    sorteio.push({ ciclo: c, numeros: ((p && p.nums) || []).filter(function (x) { return x && !x.dead; }).map(function (x) { return String(x.n); }), base: Number(p && p.base) || 0,
+      status: info && info.status ? String(info.status) : '', cpf_no_resultado: noResultado });
+  });
+  var cashback = null;
+  try { cashback = await CB.resumoConta([cpf], agora, true); } catch (eCb) { cashback = null; }
+  pedidos.forEach(function (p) { delete p._d; });
+  return { ok: true, cpf: cpf, nomes: Object.keys(nomes), emails: listaEmails, telefones: Object.keys(tels), pedidos: pedidos, protocolos: protocolos, avaliacoes: avaliacoes,
+    cupons_atraso: cupons, sorteio: sorteio, contas: contas, cashback: cashback, colunas: U.filter(Boolean) };
+}
 var PREVIA_VALE = 15 * 60000;
 async function admPreviaLink(uid, termo, agora) {
   termo = String(termo || '').trim();
@@ -1352,6 +1438,7 @@ exports.handler = async function (event) {
         return resp(envR.ok ? { ok: true, para: emR } : { ok: false, erro: 'envio', msg: envR.erro });
       }
       if (acao === 'adm_painel') return resp(await admPainel());
+      if (acao === 'adm_dossie') return resp(await admDossie(d.cpf, agora));   /* v15 */
       if (acao === 'adm_previa_link') return resp(await admPreviaLink(uid, d.termo, agora));   /* v9 */
     }
     return erro('acao', 'Ação desconhecida.');

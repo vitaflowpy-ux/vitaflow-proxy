@@ -351,6 +351,17 @@ async function acaoAdmFichaSalvar(b, agora, uid) {
   await fbPatch(FICHA_RAIZ, o);
   return { ok: true, cpf: cpf, ficha: fichaLimpar(f), atualizado: agora };
 }
+/* v6: pendências de TODOS os clientes (brinde prometido e não enviado, aviso de reposição não feito) + lista de VIPs */
+async function acaoAdmFichaPendencias() {
+  var tudo = (await fbGet(FICHA_RAIZ)) || {}, brindes = [], reposicao = [], vips = [];
+  Object.keys(tudo).forEach(function (cpf) {
+    var f = fichaLimpar(tudo[cpf]);
+    if (f.vip) vips.push(cpf);
+    f.brindes.forEach(function (g) { if (!g.enviado) brindes.push({ cpf: cpf, produto: g.produto, em: g.em, motivo: g.motivo }); });
+    f.reposicao.forEach(function (r) { if (!r.feito) reposicao.push({ cpf: cpf, produto: r.produto, em: r.em }); });
+  });
+  return { ok: true, brindes: brindes, reposicao: reposicao, vips: vips, fichas: Object.keys(tudo).length };
+}
 /* ---------- v5: crédito manual e baixa manual (admin) ---------- */
 function sufixo() { return crypto.randomBytes(2).toString('hex'); }   /* dois lançamentos no mesmo milissegundo não se sobrepõem */
 async function acaoAdmCredito(b, agora, uid) {
@@ -491,7 +502,7 @@ exports.handler = async function (event) {
     if (b.acao === 'saldo') return resp(200, await acaoSaldo(b, agora));
     if (b.acao === 'reservar') return resp(200, await acaoReservar(b, agora));
     if (b.acao === 'liberar') return resp(200, await acaoLiberar(b, agora));
-    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar') {
+    if (b.acao === 'adm_consultar' || b.acao === 'adm_reservar' || b.acao === 'adm_liberar' || b.acao === 'adm_credito' || b.acao === 'adm_credito_cancelar' || b.acao === 'adm_baixa' || b.acao === 'adm_ficha_ler' || b.acao === 'adm_ficha_salvar' || b.acao === 'adm_ficha_pendencias') {
       var uid = b.tokenPainel ? (function (e) { return e ? 'painel:' + e : null; })(await conferirPainel(b.tokenPainel, b.apikey)) : await conferirAdmin(b.idToken);   /* v3: painel único ou Firebase Auth */
       if (!uid) return resp(200, { ok: false, erro: 'nao_admin' });
       if (b.acao === 'adm_consultar') return resp(200, await acaoAdmConsultar(b, agora));
@@ -501,6 +512,7 @@ exports.handler = async function (event) {
       if (b.acao === 'adm_baixa') return resp(200, await acaoAdmBaixa(b, agora, uid));                        /* v5 */
       if (b.acao === 'adm_ficha_ler') return resp(200, await acaoAdmFichaLer(b));                              /* v6 */
       if (b.acao === 'adm_ficha_salvar') return resp(200, await acaoAdmFichaSalvar(b, agora, uid));           /* v6 */
+      if (b.acao === 'adm_ficha_pendencias') return resp(200, await acaoAdmFichaPendencias());                /* v6 */
       return resp(200, await acaoAdmLiberar(b, agora));
     }
     return resp(400, { ok: false, erro: 'acao' });
@@ -512,4 +524,4 @@ exports.handler = async function (event) {
 /* Athena (botconversa.js, mesmo site): chama direto, sem HTTP. Nunca lança erro. */
 async function libSaldo(b) { try { if (!segredo()) return { ok: false, saldo: 0 }; return await acaoSaldo(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib saldo: ' + e.message); return { ok: false, saldo: 0 }; } }
 async function libReservar(b) { try { if (!segredo()) return { ok: false, valor: 0 }; return await acaoReservar(b || {}, Date.now()); } catch (e) { console.error('[cashback] lib reservar: ' + e.message); return { ok: false, valor: 0 }; } }
-exports.lib = { cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar, CRED_EXPIRA: CRED_EXPIRA };
+exports.lib = { fichaLer: async function (cpf) { try { var c = cpf11(cpf); if (c.length !== 11 || !segredo()) return null; var f = await fbGet(FICHA_RAIZ + '/' + c); return f ? fichaLimpar(f) : null; } catch (e) { return null; } }, cbCalcular: cbCalcular, resumoConta: resumoConta, telChave: telChave, saldo: libSaldo, reservar: libReservar, CRED_EXPIRA: CRED_EXPIRA };
