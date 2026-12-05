@@ -1873,7 +1873,9 @@ async function colarLerImagem(dataUrl) {
     'Regras: copie o código exatamente, caractere por caractere, sem pular nenhum dígito. Confira o tamanho: código da Onlog = AA + 10 dígitos (12 caracteres, ex.: AA0109068088); ' +
     'J&T = 15 dígitos começando com 888 (ex.: 888031097549523); Correios = 2 letras + 9 dígitos + 2 letras (ex.: QB123456789BR); Jadlog = 14 dígitos. ' +
     'No WhatsApp parte do código pode estar em outra cor (link): é o mesmo código, junte tudo. ' +
-    'Se o nome ou o CEP daquele código não aparecer, deixe o campo vazio. Quando o CEP aparece numa linha e o código na linha de baixo, eles são do mesmo envio. ' +
+    'MUITO IMPORTANTE: é comum cada balão de mensagem ter DUAS linhas — a de cima só com um CEP (formato 00000-000) e a de baixo com o código. ' +
+    'Esse CEP é o CEP daquele código: preencha o campo CEP com ele. Faça isso para todos os balões desse tipo. ' +
+    'Só deixe o nome ou o CEP vazio quando ele realmente não aparece junto do código (por exemplo, cortado no topo da imagem). ' +
     'Não invente nada, não escreva explicação: só as linhas. Se não houver código nenhum, responda só: NENHUM';
   try {
     var ctrl = new AbortController(); var t = setTimeout(function () { ctrl.abort(); }, 20000);
