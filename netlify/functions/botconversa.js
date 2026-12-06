@@ -1,5 +1,9 @@
 // botconversa.js — VitaFlow Athena v4.2 — menu-driven + Promoção Relâmpago + reconhecimento por texto
 
+// v135 (05/12/2026 — Thiago: "o crédito pode pagar frete!"): o CASHBACK continua abatendo só dos produtos (deixa R$ 1,00 neles); o CRÉDITO
+//   VitaFlow (dado pela VitaFlow, não vence — credito_fixo do cashback.js) abate também o FRETE (deixa R$ 1,00 no total). O link da
+//   InfinitePay tira do frete o que o desconto passar dos produtos (antes o frete ia cheio e o link cobrava a mais). Resto = v134.
+
 // v134 (05/12/2026 — Thiago: verificação do CPF na hora): na coleta de dados, CPF que não fecha o dígito verificador não é aceito; a Athena
 //   avisa "O CPF X não é válido" e pede de novo. Resto = v133.
 
@@ -1300,10 +1304,17 @@ async function cashbackReservar(sid, pedido, centavos, canal) {
   try { return await _cbTempo(L.reservar({ telefone: String(sid || ''), pedido: pedido, valor: centavos, canal: canal || 'athena' }), 4500, null); } catch (e) { return null; }
 }
 function _cbBR(v) { return (Math.round(v * 100) / 100).toFixed(2).replace('.', ','); }
-// quanto do saldo abate: só dos produtos (base = total - frete), deixando pelo menos R$ 1,00 neles
-function cashbackAbate(saldoCent, baseProdutosReais) {
-  const max = Math.floor((Math.max(0, baseProdutosReais) - 1) * 100);
-  return Math.max(0, Math.min(Number(saldoCent) || 0, max)) / 100;
+// quanto do saldo abate: o CASHBACK só dos produtos (base = total - frete), deixando pelo menos R$ 1,00 neles.
+// v135: o CRÉDITO VitaFlow (fixoCent, não vence) abate também o frete, deixando pelo menos R$ 1,00 no total. Gasta primeiro o cashback (= cashback.js).
+function cashbackAbate(saldoCent, baseProdutosReais, freteReais, fixoCent) {
+  const saldo = Math.max(0, Number(saldoCent) || 0);
+  const maxProd = Math.floor((Math.max(0, baseProdutosReais) - 1) * 100);
+  if (freteReais == null) return Math.max(0, Math.min(saldo, maxProd)) / 100;   // chamada antiga (sem frete): como era
+  const cred = Math.max(0, Math.min(Number(fixoCent) || 0, saldo)), cb = saldo - cred;
+  const uCb = Math.max(0, Math.min(cb, maxProd));
+  const maxTot = Math.floor((Math.max(0, baseProdutosReais) + Math.max(0, Number(freteReais) || 0) - 1) * 100);
+  const uCr = Math.max(0, Math.min(cred, maxTot - uCb));
+  return (uCb + uCr) / 100;
 }
 function ehIntencaoCashback(n) {
   if (!CASHBACK.ativa) return false;
@@ -1622,7 +1633,7 @@ async function contextoPromo(){
   }
   if (!SORTEIO.ativa && SORTEIO.encerrado) linhas.push('O SORTEIO QUINZENAL (números da sorte, vale-compras de R$ 1.000) FOI ENCERRADO em 16/11/2026 e NÃO EXISTE MAIS. Se o cliente perguntar, diga que foi encerrado e que no lugar dele existe o cashback. NUNCA ofereça número da sorte nem fale de ciclo ou data de sorteio.');   // v121
   if (CASHBACK.ativa) {
-    linhas.push(`CASHBACK ATIVO (programa permanente): ${CASHBACK.pct}% do valor PAGO em produtos (frete não entra; cupom/desconto já descontados) volta como saldo, liberado logo depois da confirmação do pagamento e válido por ${CASHBACK.dias} dias. Pedido cancelado/estornado perde o cashback. Revendedor não participa; atacado participa. O CLIENTE ESCOLHE usar ou acumular: no resumo do pedido aqui na Athena aparece o saldo (achado pelo WhatsApp das compras) e ele digita *usar cashback* para descontar (ou *acumular* para guardar); no carrinho do site aparece um quadro "Usar meu cashback" (mesmo CPF e e-mail das compras) que ele marca se quiser. Cada crédito vence 45 dias depois da compra que o gerou. Vale JUNTO com cupons e promoções (é a exceção ao "não acumula"). Abate só dos produtos, nunca do frete. O cliente vê o saldo digitando *cashback* aqui ou na Minha Conta do site (vitaflowoficial.com/pages/minha-conta). Lembrete por e-mail 5 dias antes de vencer. NÃO invente valores de saldo. Sobre o cashback que a compra GERA: NUNCA diga que é "liberado na hora" nem que os ${CASHBACK.pct}% saem nesta compra — diga que é liberado depois da confirmação do pagamento, para usar nas PRÓXIMAS compras.`);
+    linhas.push(`CASHBACK ATIVO (programa permanente): ${CASHBACK.pct}% do valor PAGO em produtos (frete não entra; cupom/desconto já descontados) volta como saldo, liberado logo depois da confirmação do pagamento e válido por ${CASHBACK.dias} dias. Pedido cancelado/estornado perde o cashback. Revendedor não participa; atacado participa. O CLIENTE ESCOLHE usar ou acumular: no resumo do pedido aqui na Athena aparece o saldo (achado pelo WhatsApp das compras) e ele digita *usar cashback* para descontar (ou *acumular* para guardar); no carrinho do site aparece um quadro "Usar meu cashback" (mesmo CPF e e-mail das compras) que ele marca se quiser. Cada crédito vence 45 dias depois da compra que o gerou. Vale JUNTO com cupons e promoções (é a exceção ao "não acumula"). O cashback abate só dos produtos, nunca do frete; já o CRÉDITO VitaFlow (crédito dado pela VitaFlow, que não vence e entra no mesmo saldo) pode abater também o frete. O cliente vê o saldo digitando *cashback* aqui ou na Minha Conta do site (vitaflowoficial.com/pages/minha-conta). Lembrete por e-mail 5 dias antes de vencer. NÃO invente valores de saldo. Sobre o cashback que a compra GERA: NUNCA diga que é "liberado na hora" nem que os ${CASHBACK.pct}% saem nesta compra — diga que é liberado depois da confirmação do pagamento, para usar nas PRÓXIMAS compras.`);
   }
   if (linhas.length === 1) linhas.push('Não há promoção relâmpago nem lançamento com desconto especial ativos no momento (só o benefício padrão acima). NÃO invente promoções.');
   return linhas.join('\n');
@@ -5347,7 +5358,7 @@ async function fecharResumoNormal(session, sid, cupomResultado, respond) {
     const _cbC = await cashbackDoCliente(sid);
     if (_cbC && _cbC.saldo > 0) {
       if (session.cbEscolha === 'usar') {
-        cashbackReais = cashbackAbate(_cbC.saldo, totalComDesconto - freteValorFinal);
+        cashbackReais = cashbackAbate(_cbC.saldo, totalComDesconto - freteValorFinal, freteValorFinal, _cbC.credito_fixo);   // v135
         if (cashbackReais > 0) totalComDesconto = Math.round((totalComDesconto - cashbackReais) * 100) / 100;
       }
       linhaCashback = linhaCashbackEscolha(_cbC.saldo, cashbackReais);
@@ -5554,6 +5565,13 @@ async function gerarLinkInfinitePay(carrinho, valorFrete, orderNsu, descontoReai
       return { quantity: item.qtd, price: precoCent, description: 'Suplemento Alimentar' };
     });
     if (valorFrete && valorFrete > 0) items.push({ quantity:1, price: Math.round(valorFrete*100), description: 'Frete' });
+    // v135: o crédito VitaFlow pode pagar o frete — o que o desconto passar dos produtos sai da linha do frete (antes o link cobrava a mais)
+    if (desc > 0 && Math.round(desc * 100) > Math.round(subtotalBruto * 100) - 100 && valorFrete > 0) {
+      const alvo = Math.round(subtotalBruto * 100) + Math.round(valorFrete * 100) - Math.round(desc * 100);
+      const cobrado = items.reduce((s, it) => s + it.price * it.quantity, 0);
+      const fr = items[items.length - 1];
+      if (cobrado > alvo && fr && fr.description === 'Frete') { fr.price = Math.max(0, fr.price - (cobrado - alvo)); if (fr.price <= 0) items.pop(); }
+    }
     const payload = { handle: INFINITEPAY_TAG, redirect_url: 'https://vitaflowoficial.com/pages/obrigado', webhook_url: GAS_URL, items };
     if (orderNsu) payload.order_nsu = orderNsu;
     const r = await fetchT('https://api.checkout.infinitepay.io/links', {
@@ -5755,7 +5773,7 @@ async function mostrarResumoPedido(session, sid, respond) {
     if (CASHBACK.ativa) {
       const _c = await cashbackDoCliente(sid);
       if (_c && _c.saldo > 0) {
-        if (session.cbEscolha === 'usar') { _cbPr = cashbackAbate(_c.saldo, totalComDesconto - frete.valor); totalComDesconto = Math.round((totalComDesconto - _cbPr) * 100) / 100; }
+        if (session.cbEscolha === 'usar') { _cbPr = cashbackAbate(_c.saldo, totalComDesconto - frete.valor, frete.valor, _c.credito_fixo); /* v135 */ totalComDesconto = Math.round((totalComDesconto - _cbPr) * 100) / 100; }
         _lnCbPr = '\n' + linhaCashbackEscolha(_c.saldo, _cbPr).replace(/\n$/, '');
       }
     }
@@ -5779,7 +5797,7 @@ async function mostrarResumoAtacado(session, sid, respond) {
   const sub = totalCarrinho(cart);
   // v115: cashback (atacado participa igual) — aqui só mostra; o desconto e a reserva saem no gerarLinkPedido
   let _cbAtk = 0, _lnCbAtk = '';
-  if (CASHBACK.ativa) { const _c = await cashbackDoCliente(sid); if (_c && _c.saldo > 0) { if (session.cbEscolha === 'usar') _cbAtk = cashbackAbate(_c.saldo, sub); _lnCbAtk = linhaCashbackEscolha(_c.saldo, _cbAtk); } }   // v116
+  if (CASHBACK.ativa) { const _c = await cashbackDoCliente(sid); if (_c && _c.saldo > 0) { if (session.cbEscolha === 'usar') _cbAtk = cashbackAbate(_c.saldo, sub, 0, _c.credito_fixo); _lnCbAtk = linhaCashbackEscolha(_c.saldo, _cbAtk); } }   // v116
   const _totAtk = Math.round((sub - _cbAtk) * 100) / 100;
   await saveSession(sid, { ...session, state:'ATK_CONFIRMAR', cashbackReais: _cbAtk });   // v116: o gerarLinkPedido usa este valor
   return respond(`*📋 RESUMO DO PEDIDO — ATACADO*${estDoCarrinhoAtk(cart) === 'pjc' ? '\n_' + ATK_EST.pjc + '_' : ''}\n\n${resumoCarrinho(cart)}\n\n    Subtotal: R$ ${sub.toFixed(2).replace('.', ',')}\n🚚 Frete: *GRÁTIS* 🎉\n${_lnCbAtk}\n💰 *Total: R$ ${_totAtk.toFixed(2).replace('.', ',')}*\n\n*Confirma?*\n1️⃣ Sim, gerar o link de pagamento\n2️⃣ Não, voltar`);
@@ -5818,7 +5836,7 @@ async function gerarLinkPedido(session, sid, respond, assistente) {
     if (_cbQ === null && session.cbEscolha !== 'usar') _cbQ = 0;   // v116: sem resumo (fechar direto) só usa se o cliente escolheu
     if (_cbQ === null) {
       const _c = await cashbackDoCliente(sid);
-      _cbQ = (_c && _c.saldo > 0) ? cashbackAbate(_c.saldo, totalFinal - ((frete && frete.valor) || 0)) : 0;
+      _cbQ = (_c && _c.saldo > 0) ? cashbackAbate(_c.saldo, totalFinal - ((frete && frete.valor) || 0), ((frete && frete.valor) || 0), _c.credito_fixo) : 0;   // v135
       totalFinal = Math.round((totalFinal - _cbQ) * 100) / 100;
     }
     if (_cbQ > 0) {
